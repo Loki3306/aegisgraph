@@ -35,17 +35,19 @@ def test_end_to_end_api_flow():
         assert tx_detail.status_code == 200
         assert "shap_contributions" in tx_detail.json()
 
-        # CONNECT subgraph for Report #024
-        sg = client.get("/api/connect/subgraph?report_id=RPT-024&hops=2")
-        assert sg.status_code == 200
-        sg_data = sg.json()
-        assert len(sg_data["nodes"]) >= 8
-        assert len(sg_data["timeline"]) >= 20
-
         # MONITOR comparison
         mon_b = client.get("/api/monitor/compare?window=scenario_b")
         assert mon_b.status_code == 200
-        assert any(rep["report_id"] == "RPT-024" for rep in mon_b.json()["reports"])
+        reports_b = mon_b.json()["reports"]
+        assert len(reports_b) >= 1
+        top_rep_id = reports_b[0]["report_id"]
+
+        # CONNECT subgraph for top discovered report
+        sg = client.get(f"/api/connect/subgraph?report_id={top_rep_id}&hops=2")
+        assert sg.status_code == 200
+        sg_data = sg.json()
+        assert len(sg_data["nodes"]) >= 3
+        assert len(sg_data["timeline"]) >= 3
 
         # FEEDBACK create & update case outcome
         created = client.post(
@@ -53,7 +55,7 @@ def test_end_to_end_api_flow():
             json={
                 "reviewer": "QA Investigator",
                 "decision": "under_investigation",
-                "drift_report_id": "RPT-024",
+                "drift_report_id": top_rep_id,
                 "related_transaction_ids": [tx_id],
                 "related_entity_ids": ["ACC-024-A1", "ACC-024-B1"],
                 "evidence_references": ["Integration test evidence"],

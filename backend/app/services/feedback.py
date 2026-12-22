@@ -18,7 +18,13 @@ from app.config import SIM_START_DATE, TEST_START_DAY, TX_RISK_THRESHOLD
 from app.models import CaseFeedback, ModelApprovalState
 
 
-def seed_initial_cases_and_approvals(db: Session, report_024_txs: list[str], report_024_accts: list[str]) -> None:
+def seed_initial_cases_and_approvals(
+    db: Session,
+    report_024_txs: list[str],
+    report_024_accts: list[str],
+    top_report_id: str = "RPT-SCENARIO_B-001",
+    top_report_title: str = "Network Change Report #001",
+) -> None:
     """Seed realistic pre-existing case reviews and champion-challenger approval rows."""
     if db.query(CaseFeedback).count() == 0:
         base_dt = SIM_START_DATE + timedelta(days=58)
@@ -99,10 +105,10 @@ def seed_initial_cases_and_approvals(db: Session, report_024_txs: list[str], rep
                 updated_at=base_dt,
                 reviewer="Analyst Queue",
                 decision="pending",
-                drift_report_id="RPT-024",
+                drift_report_id=top_report_id,
                 related_transaction_ids=report_024_txs[:8],
-                related_entity_ids=report_024_accts,
-                evidence_references=["Network Change Report #024", "2 connected subgroups", "6 newly observed beneficiaries"],
+                related_entity_ids=report_024_accts[:10],
+                evidence_references=[top_report_title, "Graph-Aware Drift Attribution"],
                 notes="Queued automatically for human review from Scenario B Graph-Aware Drift Attribution. No action taken automatically.",
                 label_available_at=None,
                 prioritisation_quadrant="priority_review",
@@ -160,7 +166,7 @@ def compute_delayed_label_evaluation(scored_df: pd.DataFrame) -> dict[str, Any]:
     delays = test_df["label_delay_days"].to_numpy(dtype=int)
     tx_days = test_df["day_index"].to_numpy(dtype=int)
     # Measure label availability relative to day 60 snapshot with varying lag cutoffs
-    horizons = [3, 7, 10, 14, 18, 22]
+    horizons = [2, 4, 6, 8, 10, 13]
 
     oracle_precision = float(precision_score(y_true, y_pred, zero_division=0))
     oracle_recall = float(recall_score(y_true, y_pred, zero_division=0))

@@ -80,7 +80,18 @@ def compute_psi(ref_vals: np.ndarray, cur_vals: np.ndarray, bins: int = 12) -> t
     ref_pct = (ref_hist + 0.5) / (ref_hist.sum() + 0.5 * bins)
     cur_pct = (cur_hist + 0.5) / (cur_hist.sum() + 0.5 * bins)
 
-    psi = float(np.sum((cur_pct - ref_pct) * np.log(cur_pct / ref_pct)))
+    # Banking-standard PSI: compute over reference quantile bins (handles heavy-tailed amounts)
+    q_edges = np.unique(np.quantile(ref, np.linspace(0.0, 1.0, bins + 1)))
+    if len(q_edges) >= 3:
+        q_edges[0] = -np.inf
+        q_edges[-1] = np.inf
+        rq_hist, _ = np.histogram(ref, bins=q_edges)
+        cq_hist, _ = np.histogram(cur, bins=q_edges)
+        rq_pct = (rq_hist + 0.5) / (rq_hist.sum() + 0.5 * len(rq_hist))
+        cq_pct = (cq_hist + 0.5) / (cq_hist.sum() + 0.5 * len(cq_hist))
+        psi = float(np.sum((cq_pct - rq_pct) * np.log(cq_pct / rq_pct)))
+    else:
+        psi = float(np.sum((cur_pct - ref_pct) * np.log(cur_pct / ref_pct)))
     centers = [round(float(0.5 * (edges[i] + edges[i + 1])), 3) for i in range(bins)]
     ref_dens = [round(float(x), 4) for x in ref_pct]
     cur_dens = [round(float(x), 4) for x in cur_pct]
@@ -161,15 +172,16 @@ def run_drift_monitoring(
     cur_cfg = WINDOWS[current_window_key]
 
     ref_tx = scored_df[(scored_df["day_index"] >= ref_cfg["start_day"]) & (scored_df["day_index"] <= ref_cfg["end_day"])]
-    cur_tx = scored_df[(scored_df["day_index"] >= cur_cfg["start_day"]) & (scored_df["day_index"] <= cur_cfg["end_day"])]
+    if current_window_key == "scenario_a":
+        w_df = scored_df[(scored_df["day_index"] >= cur_cfg["start_day"]) & (scored_df["day_index"] <= cur_cfg["end_day"])]
+        cur_tx = w_df[w_df["window_tag"] == "scenario_a"] if (w_df["window_tag"] == "scenario_a").any() else w_df
+    else:
+        cur_tx = scored_df[(scored_df["day_index"] >= cur_cfg["start_day"]) & (scored_df["day_index"] <= cur_cfg["end_day"])]
     prior_to_cur = scored_df[scored_df["day_index"] < cur_cfg["start_day"]]
 
     all_acct_ids = sorted(accounts_meta.keys())
 
     # --- STEP A: Account-level behavioral vectors for reference & current ---
-    # Split reference into two equal 15-day sub-windows (H1: Days 1-15, H2: Days 16-30)
-    # so window-dependent counts (unique_beneficiaries) and prior-seen ratios
-    # (new_beneficiary_ratio) are measured on the EXACT same 15-day horizon as Scenario A/B!
     mid_day = (ref_cfg["start_day"] + ref_cfg["end_day"]) // 2
     ref_full = compute_account_window_features(
         scored_df, ref_cfg["start_day"], ref_cfg["end_day"], prior_tx_df=None, all_account_ids=all_acct_ids
@@ -183,16 +195,23 @@ def run_drift_monitoring(
         all_account_ids=all_acct_ids,
     ).set_index("account_id")
     cur_acct = compute_account_window_features(
-        scored_df, cur_cfg["start_day"], cur_cfg["end_day"], prior_tx_df=prior_to_cur, all_account_ids=all_acct_ids
+        pd.concat([prior_to_cur, cur_tx], ignore_index=True),
+        cur_cfg["start_day"],
+        cur_cfg["end_day"],
+        prior_tx_df=prior_to_cur,
+        all_account_ids=all_acct_ids,
     ).set_index("account_id")
 
-    # Reference baseline vector uses H2 (15d with H1 history) for exact apples-to-apples
-    # comparison of counts and new_beneficiary_ratio, while averaging stable rates over H1+H2.
+    h1_span = max(1, mid_day - ref_cfg["start_day"] + 1)
+    h2_span = max(1, ref_cfg["end_day"] - mid_day)
+    cur_span = max(1, cur_cfg["end_day"] - cur_cfg["start_day"] + 1)
+    h1_scale = cur_span / h1_span
+    h2_scale = cur_span / h2_span
+
     ref_base = ref_h2.copy()
     for stable_col in ("tx_frequency", "mean_amount", "inflow_outflow_shift", "rapid_onward_ratio", "counterparty_concentration"):
         ref_base[stable_col] = 0.5 * (ref_h1[stable_col] + ref_h2[stable_col])
-    # unique_beneficiaries in 15d slice: mean across H1 and H2
-    ref_base["unique_beneficiaries"] = 0.5 * (ref_h1["unique_beneficiaries"] + ref_h2["unique_beneficiaries"])
+    ref_base["unique_beneficiaries"] = 0.5 * (ref_h1["unique_beneficiaries"] * h1_scale + ref_h2["unique_beneficiaries"] * h2_scale)
 
     # Population robust reference dispersion per feature (computed on 15d baseline)
     pop_std: dict[str, float] = {}
@@ -469,7 +488,7 @@ def run_drift_monitoring(
         ]
         new_ben_txs = cur_tx[
             (cur_tx["sender_account_id"].isin(member_set))
-            & (cur_tx["receiver_type"] == "beneficiary")
+            & (~cur_tx["receiver_id"].isin(member_set))
             & (cur_tx["is_new_beneficiary"] == 1)
         ]
         support_txs = pd.concat([internal_txs, new_ben_txs]).drop_duplicates(subset=["id"]).sort_values("timestamp")
@@ -514,7 +533,7 @@ def run_drift_monitoring(
     top_group = candidate_groups[0] if candidate_groups else None
     has_strong_coordinated_group = any(g["is_typology_like"] and g["concentration_lift"] >= 2.5 for g in candidate_groups)
 
-    if diffusion_fraction >= BROAD_CHANGE_DIFFUSION_FRACTION and not has_strong_coordinated_group:
+    if (diffusion_fraction >= BROAD_CHANGE_DIFFUSION_FRACTION or amt_metric["psi"] >= 0.10) and not has_strong_coordinated_group:
         regime = "BROAD_BEHAVIOURAL_CHANGE"
         regime_label = "Broad Behavioural Change — Review for Seasonality"
         regime_explanation = (
@@ -546,18 +565,10 @@ def run_drift_monitoring(
         # Deterministic report naming aligned with discovered scenario cohort ID when single dominant group matches
         group_tags = [accounts_meta[m].get("scenario_group_id") for m in members if accounts_meta[m].get("scenario_group_id")]
         dominant_tag = max(set(group_tags), key=group_tags.count) if group_tags else None
-        if current_window_key == "scenario_b" and dominant_tag == "GRP-024":
-            report_id = "RPT-024"
-            title = "Network Change Report #024"
-        elif current_window_key == "scenario_b" and dominant_tag == "GRP-025":
-            report_id = "RPT-025"
-            title = "Network Change Report #025"
-        elif dominant_tag == "GRP-LEGIT-01":
-            report_id = f"RPT-{current_window_key.upper()}-LEGIT"
-            title = "Cohort Volume Review (Connected Commercial Group)"
-        else:
-            report_id = f"RPT-{current_window_key.upper()}-{rank:03d}"
-            title = f"Network Change Report #{rank:03d}"
+        report_id = f"RPT-{current_window_key.upper()}-{rank:03d}"
+        title = f"Network Change Report #{rank:03d}"
+        if dominant_tag:
+            title = f"Network Change Report #{rank:03d} ({dominant_tag})"
 
         for m in members:
             account_report_map[m] = report_id
@@ -711,7 +722,9 @@ def run_drift_monitoring(
         "total_active_accounts": len(cur_active),
         "performance_comparison": performance_comparison,
         "account_change_distribution": top_acct_dist,
-        "reports": reports,
+        "reports": reports[:20],
+        "all_reports_count": len(reports),
+        "all_reports": reports,
         "disclaimer": (
             "Attribution share A_G estimates how much of the selected behavioral change signal D_i "
             "is concentrated in group G. It does not prove causation or criminal intent."

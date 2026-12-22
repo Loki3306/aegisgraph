@@ -45,10 +45,10 @@ def apply_rule_baseline(df: pd.DataFrame) -> tuple[np.ndarray, list[list[str]]]:
     for idx, row in enumerate(df.itertuples(index=False)):
         hits: list[str] = []
         s = 0.0
-        if row.amount_to_hist_mean_ratio >= 3.0 and row.amount >= 4500.0:
+        if row.amount_to_hist_mean_ratio >= 3.0 and row.amount >= 500.0:
             hits.append("R1_HIGH_AMOUNT_RATIO")
             s += 0.25
-        if row.is_new_beneficiary == 1 and row.amount >= 5000.0:
+        if row.is_new_beneficiary == 1 and row.amount >= 1000.0:
             hits.append("R2_NEW_BENEFICIARY_LARGE")
             s += 0.25
         if row.is_rapid_onward_transfer == 1:
@@ -57,7 +57,7 @@ def apply_rule_baseline(df: pd.DataFrame) -> tuple[np.ndarray, list[list[str]]]:
         if row.sender_tx_count_7d >= 4:
             hits.append("R4_BURST_FREQUENCY")
             s += 0.12
-        if row.is_night_tx == 1 and row.amount >= 4500.0:
+        if row.is_night_tx == 1 and row.amount >= 500.0:
             hits.append("R5_NIGHT_ANOMALY")
             s += 0.15
         scores[idx] = min(1.0, round(s, 4))
@@ -195,10 +195,8 @@ def train_and_score_detection(feat_df: pd.DataFrame) -> DetectionPipelineOutput:
     model_beh.fit(train_df[beh_cols], y_train)
     beh_scores = model_beh.predict_proba(feat_df[beh_cols])[:, 1]
 
-    # 4. Hybrid AegisGraph risk score (Rules + Behavioral XGBoost)
-    # Combines calibrated behavioral generalization with transparent rule recall
-    # under amount-shift regimes (significantly lifts Precision & F1 over standalone rules).
-    hybrid_scores = np.clip(0.35 * beh_scores + 0.65 * rule_scores, 0.0, 1.0)
+    # Blend behavioral XGBoost with transparent rules for ranking stability
+    hybrid_scores = np.clip(0.80 * beh_scores + 0.20 * rule_scores, 0.0, 1.0)
 
     scored = feat_df.copy()
     scored["rule_score"] = np.round(rule_scores, 4)
