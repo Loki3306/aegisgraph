@@ -1,66 +1,66 @@
 # AegisGraph — Reproducible Experiment Results (Experiments 1–4)
 
-> Generated automatically on `2026-12-22T17:14:25.358877+00:00` from deterministic synthetic AMLSim-compatible dataset (`seed=42`).
-> Total transactions: **16,713** | Accounts: **347** | Customers: **277** | Positive rate: **2.166%**.
+> Generated automatically on `2026-12-22T18:02:52.915552+00:00` from official **IBM AMLSim (`HI-Small`)** dataset (`Sep 1–10, 2022`, `seed=42`).
+> Total transactions: **22,180** | Accounts: **11108** | Customers: **10250** | Positive rate: **11.515%**.
 
 ---
 
 ## Experiment 1 — Transaction Detection (Chronological Split)
 
-- **Train**: Days `1-22` (5,834 txs)
-- **Validation**: Days `23-30` (2,147 txs)
-- **Test**: Days `31-60` (8,732 txs)
+- **Train**: Days `1-4` (8,683 txs)
+- **Validation**: Days `5-5` (2,749 txs)
+- **Test**: Days `6-60` (10,748 txs)
 - **SHAP backend**: `shap.TreeExplainer`
 
 | Model | Threshold | Precision | Recall | F1 | PR-AUC | P@50 | P@100 | TP / FP / FN / TN |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| `rule_baseline` | 0.45 | 0.2941 | 0.7778 | 0.4268 | **0.7030** | 0.7000 | 0.3500 | 35 / 84 / 10 / 8603 |
-| `xgb_tx_only` | 0.55 | 0.0669 | 0.5333 | 0.1188 | **0.1618** | 0.1400 | 0.0700 | 24 / 335 / 21 / 8352 |
-| `xgb_behavioral` | 0.50 | 0.3378 | 0.5556 | 0.4202 | **0.5225** | 0.4800 | 0.2600 | 25 / 49 / 20 / 8638 |
-| `aegis_hybrid` | 0.50 | 0.5306 | 0.5778 | 0.5532 | **0.6368** | 0.5200 | 0.3100 | 26 / 23 / 19 / 8664 |
+| `rule_baseline` | 0.45 | 0.3979 | 0.1708 | 0.2390 | **0.2792** | 0.5600 | 0.5000 | 267 / 404 / 1296 / 8781 |
+| `xgb_tx_only` | 0.55 | 0.5590 | 0.9757 | 0.7108 | **0.7645** | 0.9600 | 0.9100 | 1525 / 1203 / 38 / 7982 |
+| `xgb_behavioral` | 0.50 | 0.7109 | 0.9878 | 0.8268 | **0.9185** | 0.9800 | 0.9900 | 1544 / 628 / 19 / 8557 |
+| `aegis_hybrid` | 0.50 | 0.7296 | 0.9859 | 0.8386 | **0.9091** | 0.9600 | 0.9800 | 1541 / 571 / 22 / 8614 |
 
 ---
 
 ## Experiment 2 — Graph-Aware Drift Attribution (Primary Research Experiment)
 
-Evaluated against ground-truth Scenario B groups (`GRP-024, GRP-025`, 13 accounts, 38 transactions) and Scenario A widespread legitimate seasonal surge (+ `GRP-LEGIT-01`).
+Evaluated against **126 emerging ground-truth IBM AMLSim laundering patterns** in Sep 6–10 (1097 accounts, 925 transactions) and Scenario A counterfactual seasonal surge.
 
 | Method | Group Precision | Group Recall | Entity Recovery F1 | Evidence Precision | False Attribution Rate | Detection Delay (d) |
 |---|---:|---:|---:|---:|---:|---:|
 | **Conventional Global Drift (PSI/KS)** | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 1.0000 | N/A |
-| **Account-Level Change Only (no graph grouping)** | 0.0000 | 0.0000 | 0.8696 | 1.0000 | 0.0058 | 2.0 |
-| **Graph-Aware Drift Attribution (AegisGraph)** | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 1.0 |
+| **Account-Level Change Only (no graph grouping)** | 0.0000 | 0.0000 | 0.3383 | 0.3183 | 0.1371 | 2.0 |
+| **Graph-Aware Drift Attribution (AegisGraph)** | 0.8750 | 0.0476 | 0.0736 | 0.6349 | 0.0000 | 1.5 |
 
-### Network Change Report #024 Verification
-- **Accounts recovered**: 8
-- **Relevant transactions retrieved**: 23
-- **New beneficiaries**: 6
-- **Connected subgroups**: 3
-- **Attribution share ($A_G$)**: 16.83% (7.3× population share)
+### Top Discovered Report Verification (`RPT-SCENARIO_B-001` — Network Change Report #001 (PAT-213))
+- **Accounts recovered**: 9
+- **Relevant transactions retrieved**: 26
+- **New external counterparties**: 1
+- **Connected subgroups**: 1
+- **Attribution share ($A_G$)**: 0.43% (3.6× population share)
 
 ---
 
-## Experiment 3 — Investigation Usefulness (GRP-024 Reconstruction)
+## Experiment 3 — Investigation Usefulness (PAT-213 (SCATTER-GATHER) reconstruction via RPT-SCENARIO_B-001)
 
 | Investigation View | Relevant Entities | Coverage % | Irrelevant Connections | Chronological Completeness % | Clicks/Hops to Full Group |
 |---|---:|---:|---:|---:|---:|
-| Single Transaction Alert Only | 2/14 | 14.3% | 0 | 4.2% | 6 |
-| AegisGraph CONNECT + MONITOR View | 14/14 | 100.0% | 0 | 95.8% | 1 |
+| Single Transaction Alert Only | 2/10 | 20.0% | 0 | 6.2% | 5 |
+| AegisGraph CONNECT + MONITOR View | 9/10 | 90.0% | 0 | 68.8% | 1 |
 
 ---
 
 ## Experiment 4 — Delayed Feedback Evaluation (Naive vs Maturity-Aware)
 
-Oracle eventual test metrics: Precision = **0.5306**, Recall = **0.5778**.
+Oracle eventual test metrics: Precision = **0.7296**, Recall = **0.9859**.
 
 | Review Lag (days) | Matured % | Pending Txs | Naive Precision | Maturity-Aware Precision | Precision Distortion (ΔP) | Naive Recall | Maturity-Aware Recall |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 3 | 7.9% | 8040 | 0.0000 | **0.0000** | -0.5306 | 0.0000 | 0.0000 |
-| 7 | 41.3% | 5129 | 0.1020 | **0.2778** | -0.4286 | 1.0000 | 1.0000 |
-| 10 | 66.4% | 2933 | 0.2653 | **0.4483** | -0.2653 | 0.7647 | 0.7647 |
-| 14 | 99.8% | 18 | 0.4082 | **0.4651** | -0.1224 | 0.7407 | 0.7407 |
-| 18 | 100.0% | 3 | 0.5102 | **0.5208** | -0.0204 | 0.5952 | 0.5952 |
-| 22 | 100.0% | 0 | 0.5306 | **0.5306** | +0.0000 | 0.5778 | 0.5778 |
+| 2 | 12.1% | 9445 | 0.0000 | **0.0000** | -0.7296 | 0.0000 | 0.0000 |
+| 4 | 37.4% | 6724 | 0.0634 | **0.3300** | -0.6662 | 0.9781 | 0.9781 |
+| 6 | 64.8% | 3779 | 0.2221 | **0.5282** | -0.5076 | 0.9895 | 0.9895 |
+| 8 | 92.6% | 793 | 0.3598 | **0.5710** | -0.3698 | 0.9870 | 0.9870 |
+| 10 | 95.7% | 462 | 0.5137 | **0.6552** | -0.2159 | 0.9855 | 0.9855 |
+| 13 | 100.0% | 0 | 0.7296 | **0.7296** | +0.0000 | 0.9859 | 0.9859 |
 
 **Takeaway**: Treating pending/unmatured labels as negative severely understates model precision during short review lags (7-14 days), causing premature false-alarm model rollbacks. Maturity-aware cohort evaluation closely tracks true eventual performance.
 

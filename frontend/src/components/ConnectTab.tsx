@@ -34,7 +34,7 @@ export const ConnectTab: React.FC<ConnectTabProps> = ({ windowKey, query, onQuer
     setLoading(true);
     const params = query && (query.tx_id || query.account_id || query.report_id)
       ? { ...query, hops, window: windowKey }
-      : { report_id: windowKey === 'scenario_b' ? 'RPT-024' : undefined, hops, window: windowKey };
+      : { hops, window: windowKey };
 
     api
       .getSubgraph(params)
@@ -66,25 +66,25 @@ export const ConnectTab: React.FC<ConnectTabProps> = ({ windowKey, query, onQuer
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onQueryChange({ report_id: 'RPT-024' })}
+            onClick={() => onQueryChange({ report_id: 'RPT-SCENARIO_B-001' })}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-              subgraph?.query_id === 'RPT-024'
+              subgraph?.query_id === 'RPT-SCENARIO_B-001'
                 ? 'bg-red-600 text-white border-red-600'
                 : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
             }`}
           >
-            Report #024 (GRP-024)
+            Top Report #001
           </button>
           <button
             type="button"
-            onClick={() => onQueryChange({ report_id: 'RPT-025' })}
+            onClick={() => onQueryChange({ report_id: 'RPT-SCENARIO_B-002' })}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-              subgraph?.query_id === 'RPT-025'
+              subgraph?.query_id === 'RPT-SCENARIO_B-002'
                 ? 'bg-blue-700 text-white border-blue-700'
                 : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
             }`}
           >
-            Report #025 (GRP-025)
+            Report #002
           </button>
 
           <form onSubmit={submitManual} className="flex items-center gap-1.5">
@@ -252,7 +252,7 @@ export const ConnectTab: React.FC<ConnectTabProps> = ({ windowKey, query, onQuer
                 {selectedEdge.tx_id && <div className="text-slate-500 mt-1">Record: {selectedEdge.tx_id}</div>}
                 {selectedEdge.amount !== null && (
                   <div className="font-bold text-slate-900 mt-1">
-                    ₹{selectedEdge.amount.toLocaleString('en-IN')}
+                    ${selectedEdge.amount.toLocaleString('en-US')}
                   </div>
                 )}
                 {selectedEdge.timestamp && (
@@ -284,7 +284,7 @@ export const ConnectTab: React.FC<ConnectTabProps> = ({ windowKey, query, onQuer
               Chronological Event Timeline ({subgraph.timeline.length} events)
             </h3>
             <span className="text-xs text-slate-500 tabular-nums">
-              Total volume: ₹{subgraph.stats.total_volume_inr.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+              Total volume: ${subgraph.stats.total_volume_inr.toLocaleString('en-US', { maximumFractionDigits: 0 })}
             </span>
           </div>
           <div className="overflow-x-auto max-h-[340px] overflow-y-auto">
@@ -311,7 +311,7 @@ export const ConnectTab: React.FC<ConnectTabProps> = ({ windowKey, query, onQuer
                       {ev.sender_account_id} <span className="text-slate-400">→</span> {ev.receiver_id}
                     </td>
                     <td className="py-2 px-4 text-right font-mono tabular-nums">
-                      ₹{ev.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                      ${ev.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}
                     </td>
                     <td className="py-2 px-4 text-right font-mono tabular-nums">
                       <span className={ev.risk_score >= 0.50 ? 'text-red-700 font-semibold' : 'text-slate-600'}>

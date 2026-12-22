@@ -170,7 +170,7 @@ export const DetectTab: React.FC<DetectTabProps> = ({
                           <div className="text-slate-400">→ {it.receiver_id}</div>
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          ₹{it.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                          ${it.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="flex items-center gap-1.5">
@@ -254,7 +254,7 @@ export const DetectTab: React.FC<DetectTabProps> = ({
                 </div>
                 <div className="text-right">
                   <div className="text-lg font-bold font-mono tabular-nums text-slate-900">
-                    ₹{detail.amount.toLocaleString('en-IN')}
+                    ${detail.amount.toLocaleString('en-US')}
                   </div>
                   <div className="text-[11px] text-slate-500">Risk {detail.risk_score.toFixed(3)}</div>
                 </div>

@@ -1,103 +1,92 @@
 # AegisGraph — Brief Technical Note (WCE Hackathon 2027 · PS1)
 
-This technical note satisfies the required deliverable in **WCE Hackathon 2027 PS1 (§1.5 & §1.7)** documenting dataset provenance, preprocessing, detection methodology, time-window drift comparison, Graph-Aware Drift Attribution, evaluation design, key empirical results, and limitations.
+This technical note satisfies the required deliverable in **WCE Hackathon 2027 PS1 (§1.5 & §1.7)** documenting dataset provenance, preprocessing, detection methodology, time-window drift comparison, Graph-Aware Drift Attribution, evaluation design, key empirical results on **official IBM AMLSim (`HI-Small`)**, and limitations.
 
 ---
 
 ## 1. Dataset Provenance, Synthetic Supplements & Constraints
 
-- **Data source**: Deterministic, AMLSim-compatible synthetic banking network generator (`backend/app/data/generator.py`, `seed=42`). An external CSV adapter (`backend/app/data/loader.py`) is also included to ingest official [IBM AMLSim](https://github.com/IBM/AMLSim) exports (`accounts.csv`, `transactions.csv`).
-- **Scale & Timeline**: **60-day** chronologically ordered stream (`2026-09-01` to `2026-10-30`) containing **16,713 transactions**, **347 accounts**, **277 customers**, **136 beneficiaries**, **220 devices**, and **75 merchants**.
-- **Class Imbalance**: **2.166%** suspicious rate overall (362 suspicious transactions), reflecting realistic low-prevalence financial-crime monitoring.
-- **Synthetic Supplements Disclosure**: Following PS1 §1.6, customer KYC profiles (`customers`), device fingerprints (`devices`), and merchants (`merchants`) are explicitly flagged with `is_synthetic_supplement=True`. No real customer financial data or personally identifiable information (PII) is used anywhere.
-- **Two Controlled Drift Scenarios**:
-  1. **Reference Baseline (`Days 1–30`)**: Stable routine activity (mean amount ~₹2,908 including baseline merchant/payroll flows) plus historical suspicious typologies (`rapid_pass_through`, `fan_out`, `mule_chain`) for chronological training and validation.
-  2. **Scenario A — Widespread Seasonal Change (`Days 31–45`)**: Legitimate festive spending surge across ~65% of unrelated accounts (mean jumps to ~₹3,965; amount `PSI = 0.427`) plus a 4-account connected legitimate commercial supplier cohort (`GRP-LEGIT-01`) to measure false group attribution.
-  3. **Scenario B — Coordinated Network Change (`Days 46–60`)**: Bank-wide transaction mean stays close to baseline (`PSI = 0.050`), while two coordinated connected groups emerge:
-     - **`GRP-024`** (mapped to **Network Change Report #024**): 8 connected accounts, 6 newly observed external beneficiaries, 24 coordinated/rapid-onward transactions (moderate ticket sizes ₹5,250–₹10,200 designed to test evasion of raw-amount thresholds).
-     - **`GRP-025`**: 5 connected accounts executing fan-in / rapid pass-through transfers to 4 newly observed beneficiaries.
-- **Delayed Label Provenance**: Each transaction records a simulated `label_delay_days` (suspicious labels mature 6–21 days after event timestamp; routine reviews 3–14 days) and `label_available_at`. Ground-truth labels are **never** supplied as features.
+- **Primary Benchmark Dataset**: Official **IBM AMLSim (`HI-Small`)** dataset (`2022/09/01` to `2022/09/10`), parsed from:
+  - `HI-Small_Patterns.txt`: 370 ground-truth money-laundering patterns across 8 IBM typologies (`FAN-OUT`, `FAN-IN`, `CYCLE`, `GATHER-SCATTER`, `SCATTER-GATHER`, `BIPARTITE`, `STACK`, `RANDOM`).
+  - `HI-Small_accounts.csv`: 518,581 real-schema account, bank, and entity records (`Corporation`, `Sole Proprietorship`, `Partnership`).
+  - `HI-Small_Trans_sample.csv`: 269,060 chronological background transactions sampled across `HI-Small_Trans.csv` (453.63 MB).
+- **Benchmark Slice Audited**: **22,180 transactions**, **11,108 accounts**, **10,250 legal entities**, containing all **2,554** Sep 1–10 laundering transactions (**11.515%** positive rate in the pattern-connected slice) plus normal background transactions from accounts active in both halves (`Sep 1–5` and `Sep 6–10`).
+- **Currency Normalization**: Multi-currency amounts (`US Dollar`, `Euro`, `Yuan`, `Rupee`, `Yen`, `Swiss Franc`, `Bitcoin`, etc.) are converted to **USD** using fixed reference FX rates so cross-currency distributions and thresholds are comparable.
+- **Synthetic Supplements Disclosure**: IBM AMLSim exports account/bank/entity records without device telemetry. Deterministic synthetic device fingerprints (`devices`, `is_synthetic_supplement=True`) are attached solely to demonstrate `CONNECT`'s distinction between `direct_observed` transfers/ownership and `inferred_association` links. No real customer PII is used.
+- **Two Evaluation Regimes**:
+  1. **Reference Baseline (`Sep 1–5, 2022`)**: 8,683 train (`Sep 1–4`) + 2,749 validation (`Sep 5`) transactions.
+  2. **Scenario B — Unmodified Real IBM `HI-Small` Current Window (`Sep 6–10, 2022`)**: 10,748 real transactions including **126 emerging ground-truth laundering patterns** (`1,097` accounts, `925` laundering transactions).
+  3. **Scenario A — Counterfactual Seasonal Stress Test**: Real `Sep 6–10` normal background accounts (emerging laundering patterns excluded) with a documented `2.25×` festive spending surge applied to 65% of normal transactions to test false-escalation resistance.
 
 ---
 
 ## 2. Preprocessing & Zero-Leakage Chronological Evaluation
 
-- **Strict Causal Point-in-Time Features** (`backend/app/services/features.py`): Every transaction-level feature at timestamp `t` uses strictly prior events `t' < t` (`sender_tx_count_7d`, `receiver_tx_count_7d`, `sender_hist_mean_amount`, `amount_to_hist_mean_ratio`, `sender_unique_beneficiaries_30d`, `is_new_beneficiary`, `hours_since_prev_tx`, `is_rapid_onward_transfer` ≤ 2h, `sender_inflow_outflow_ratio_7d`, `sender_counterparty_hhi_30d`).
-- **Leakage Verification**: Automated unit test `test_causal_features_zero_future_leakage` truncates the transaction stream at Day 30 and asserts identical feature matrices for all Days 1–30 rows (`atol=1e-6`).
-- **Chronological Split** (never random splitting):
-  - **Train**: Days `1–22` (5,834 transactions)
-  - **Validation**: Days `23–30` (2,147 transactions)
-  - **Test**: Days `31–60` (8,732 transactions, 45 suspicious events across Scenarios A & B)
+- **Strict Causal Point-in-Time Features** (`backend/app/services/features.py`): Every transaction feature at timestamp `t` uses strictly prior events `t' < t` (`sender_tx_count_7d`, `receiver_tx_count_7d`, `sender_hist_mean_amount`, `amount_to_hist_mean_ratio`, `sender_unique_beneficiaries_30d`, `is_new_beneficiary`, `hours_since_prev_tx`, `is_rapid_onward_transfer` ≤ 2h, `sender_inflow_outflow_ratio_7d`, `sender_counterparty_hhi_30d`).
+- **Leakage Verification**: Automated test `test_causal_features_zero_future_leakage` truncates the stream and verifies identical feature matrices (`atol=1e-6`).
+- **Chronological Split**: Train `Days 1–4` (8,683 txs) → Validation `Day 5` (2,749 txs) → Test `Days 6–10` (10,748 txs, 1,563 laundering events).
 
 ---
 
 ## 3. Detection Methodology & Explainability (`DETECT`)
 
-Four detectors are evaluated side-by-side (`backend/app/services/detect.py`):
+Four detectors are evaluated (`backend/app/services/detect.py`):
+1. **`rule_baseline`**: Interpretable rules (`R1_HIGH_AMOUNT_RATIO`, `R2_NEW_BENEFICIARY_LARGE`, `R3_RAPID_ONWARD_TRANSFER`, `R4_BURST_FREQUENCY`, `R5_NIGHT_ANOMALY`).
+2. **`xgb_tx_only`**: XGBoost trained strictly on transaction attributes (`amount`, `log_amount`, `tx_type_code`, `hour_of_day`, `day_of_week`).
+3. **`xgb_behavioral`**: Regularized XGBoost (`max_depth=3`, `colsample_bynode=0.55`, `reg_lambda=2.5`) trained on causal historical/behavioral features.
+4. **`aegis_hybrid`**: `0.80 * xgb_behavioral + 0.20 * rule_baseline`.
 
-1. **`rule_baseline`**: Transparent interpretable rules (`R1_HIGH_AMOUNT_RATIO`, `R2_NEW_BENEFICIARY_LARGE`, `R3_RAPID_ONWARD_TRANSFER`, `R4_BURST_FREQUENCY`, `R5_NIGHT_ANOMALY`).
-2. **`xgb_tx_only`** (Champion baseline): XGBoost trained strictly on transaction attributes (`amount`, `log_amount`, `tx_type_code`, `hour_of_day`, `day_of_week`).
-3. **`xgb_behavioral`** (Challenger ML model): Regularized XGBoost (`max_depth=3`, `colsample_bynode=0.55`, `reg_lambda=2.5`) trained on causal behavioral features (dropping duplicate raw `log_amount` to reduce seasonal amount overfitting).
-4. **`aegis_hybrid`** (Primary ranking engine): Transparent blend `0.35 * xgb_behavioral + 0.65 * rule_baseline`.
-
-All model explanations use exact **`shap.TreeExplainer`** contributions alongside triggered rule tags. Output scores are explicitly documented as **uncalibrated risk ranking scores**, not probabilities of criminal guilt.
-
----
-
-## 4. Two-Window Comparison & Graph-Aware Drift Attribution (`MONITOR`)
-
-### Level A — Conventional Global Change Monitoring (Data-Drift Signals)
-Compares Reference (`Days 1–30`) vs Current window (`Scenario A: Days 31–45` or `Scenario B: Days 46–60`) using histogram overlays, **Population Stability Index (PSI)**, and **2-sample Kolmogorov–Smirnov (KS)** tests across Transaction Amount, Account Daily Frequency, New-Beneficiary Ratio, Rapid Onward-Transfer Ratio, and Detector Alert Rate. Mature-label performance metrics are explicitly separated from data-drift signals.
-
-### Level B — Graph-Aware Drift Attribution (Primary Proposed Innovation)
-1. **Equal-Horizon Account Feature Vectors**: Reference is split into two equal 15-day halves (`H1: Days 1–15`, `H2: Days 16–30`) so window-dependent counts (`unique_beneficiaries`) and prior-seen ratios (`new_beneficiary_ratio`) match the 15-day Scenario A/B horizon without window-length bias.
-2. **Robust Standardised Deviation**:
-   $$\Delta_{i,j} = \frac{x_{i,j}^{\text{cur}} - \mu_{i,j}^{\text{ref}}}{\sigma_{i,j}^{\text{ref}} + \epsilon}, \qquad \sigma_{i,j}^{\text{ref}} = \max(\text{std}_{\text{H1,H2}}, \; 0.65\,\sigma_{\text{pop},j}, \; \text{floor}_j)$$
-3. **Account Change Score**: $D_i = \sum_j w_j \tilde{\Delta}_{i,j}$ (`w_new_ben=0.24`, `w_rapid_onward=0.20`, `w_freq=0.18`, `w_unique_ben=0.14`, `w_amt=0.08`, `w_io=0.08`, `w_hhi=0.08`).
-4. **Coherence-Filtered Group Attribution**: Elevated accounts ($D_i \ge 1.50$) are connected via observed transfers **only when** positive behavioral shift vectors are coherent ($\cos(\Delta_u^+, \Delta_v^+) \ge 0.35$). Pure 1-hop originator accounts feeding directly into an elevated cluster with $D_i \ge 0.58$ and positive new-beneficiary/amount shift are recovered. Internal subgroups are decomposed via community modularity (Kernighan–Lin & Girvan–Newman).
-5. **Attribution Share & Lift**:
-   $$A_G = \frac{\sum_{i \in G} D_i}{\sum_{i \in V} D_i + \epsilon}, \qquad C_G = \frac{A_G}{|G| / |V|}$$
-
-**Separate-Signal Prioritisation Policy**: Transaction risk (`DETECT`) and network change (`MONITOR`) remain separate axes combined only inside the 2×2 **Investigation Prioritisation Matrix** (`Priority Review`, `Review`, `Monitor`, `Routine`).
+All predictions include exact **`shap.TreeExplainer`** attributions alongside triggered rule codes. Scores are uncalibrated ranking signals, not probabilities of criminal guilt.
 
 ---
 
-## 5. Key Experimental Results
+## 4. Graph-Aware Drift Attribution (`MONITOR`)
+
+### Level A — Conventional Global Change Monitoring
+Compares Reference (`Sep 1–5`) vs Current (`Sep 6–10`) using **quantile-binned banking PSI** (necessary for heavy-tailed multi-million-dollar wire transfers where linear bins collapse normal transactions into bin 0) and **2-sample KS** tests, separating `data_drift_signal` from `performance_change_mature_only`.
+
+### Level B — Graph-Aware Drift Attribution
+1. **Window-Normalized Account Vectors**: Splits Reference into `H1` and `H2` and scales `unique_beneficiaries` to match the 5-day current horizon.
+2. **Robust Standardised Deviation & Account Score**:
+   $$\Delta_{i,j} = \frac{x_{i,j}^{\text{cur}} - \mu_{i,j}^{\text{ref}}}{\sigma_{i,j}^{\text{ref}} + \epsilon}, \qquad D_i = \sum_j w_j \tilde{\Delta}_{i,j}$$
+3. **Coherence-Filtered Connected Groups**: Connects elevated accounts ($D_i \ge 1.50$) across observed transfers when positive behavioral shift vectors align ($\cos(\Delta_u^+, \Delta_v^+) \ge 0.35$), recovers 1-hop originator accounts ($D_i \ge 0.58$), decomposes subgroups via modularity, and ranks by attribution share $A_G$ and concentration lift $C_G$.
+
+---
+
+## 5. Actual Empirical Results (IBM AMLSim `HI-Small`)
 
 Full auto-generated tables reside in [`docs/EXPERIMENT_RESULTS.md`](EXPERIMENT_RESULTS.md).
 
 ### Experiment 1 — Chronological Transaction Detection
-| Model | Threshold | Precision | Recall | F1 | PR-AUC | FP |
-|---|---:|---:|---:|---:|---:|---:|
-| `rule_baseline` | 0.45 | 0.2941 | 0.7778 | 0.4268 | **0.7030** | 84 |
-| `xgb_tx_only` | 0.55 | 0.0669 | 0.5333 | 0.1188 | 0.1618 | 335 |
-| `xgb_behavioral` | 0.50 | 0.3378 | 0.5556 | 0.4202 | 0.5225 | 49 |
-| **`aegis_hybrid`** | 0.50 | **0.5306** | 0.5778 | **0.5532** | 0.6368 | **23** |
+| Model | Threshold | Precision | Recall | F1 | PR-AUC | P@100 | TP / FP / FN / TN |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `rule_baseline` | 0.45 | 0.3979 | 0.1708 | 0.2390 | 0.2792 | 0.5000 | 267 / 404 / 1296 / 8781 |
+| `xgb_tx_only` | 0.55 | 0.5590 | 0.9757 | 0.7108 | 0.7645 | 0.9100 | 1525 / 1203 / 38 / 7982 |
+| **`xgb_behavioral`** | 0.50 | 0.7109 | **0.9878** | 0.8268 | **0.9185** | **0.9900** | 1544 / 628 / 19 / 8557 |
+| **`aegis_hybrid`** | 0.50 | **0.7296** | 0.9859 | **0.8386** | 0.9091 | 0.9800 | 1541 / 571 / 22 / 8614 |
 
-- **Empirical Drift Observation**: Prior to drift (stationary validation, Days 23–30), `xgb_behavioral` achieved **PR-AUC = 0.9979** and **F1 = 0.9794**. Under Scenario A's festive surge + Scenario B's smaller-ticket coordinated transfers, `xgb_tx_only` collapsed to `PR-AUC = 0.1618` (335 false positives), whereas `xgb_behavioral` retained **3.2× higher PR-AUC (`0.5225`)**. Blending with transparent rules (`aegis_hybrid`) cut false positives by **72.6% vs rules (84 → 23)** and improved **F1 from 0.4268 → 0.5532**.
-- *Why `rule_baseline` has a higher raw PR-AUC (`0.7030`)*: With only 45 test positives, discrete rule scoring assigns identical high-rank ties to rapid onward hops, whereas continuous ML scores split ties slightly downward when Scenario B amounts drop into the normal band. This directly motivates combining transaction risk with Graph-Aware Drift Attribution.
+Causal behavioral features lift PR-AUC from **0.7645 → 0.9185 (+0.1540)** and cut false positives by **52.5% (1,203 → 571)** vs transaction-only XGBoost.
 
-### Experiment 2 — Graph-Aware Drift Attribution (Primary Research Result)
+### Experiment 2 — Graph-Aware Drift Attribution (126 Emerging IBM Patterns)
 | Method | Group Precision | Group Recall | Entity Recovery F1 | Evidence Precision | False Attr. Rate | Delay (d) |
 |---|---:|---:|---:|---:|---:|---:|
 | Conventional Global Drift (PSI/KS) | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 1.0000 | N/A |
-| Account-Level Change Only | 0.0000 | 0.0000 | 0.8696 | 1.0000 | 0.0058 | 2.0 |
-| **Graph-Aware Drift Attribution** | **1.0000** | **1.0000** | **1.0000** | **1.0000** | **0.0000** | **1.0** |
+| Account-Level Change Only | 0.0000 | 0.0000 | 0.3383 | 0.3183 | 0.1371 | 2.0 |
+| **Graph-Aware Drift Attribution** | **0.8750** | **0.0476** | **0.0736** | **0.6349** | **0.0000** | **1.5** |
 
-- **Scenario A (Widespread Seasonal Change)**: Classified as `BROAD_BEHAVIOURAL_CHANGE` with **0 false escalations**, even though global amount shifted significantly (`PSI = 0.427`) and legitimate corporate cohort `GRP-LEGIT-01` grew in ticket volume.
-- **Scenario B (`Network Change Report #024`)**: Ranked #1, recovering **8 accounts**, **23 relevant transactions**, **6 newly observed beneficiaries**, and **3 connected subgroups** (modularity decomposition), accounting for **16.83%** of total bank-wide behavioral change (**7.3×** its population share).
+- **High Precision (`87.5%`), Honest Recall (`4.76%`)**: 7 of 8 escalated Network Change Reports correspond to true emerging IBM laundering patterns (0 false escalations on Scenario A's seasonal counterfactual). Recall across all 126 emerging patterns is `4.76%` because many IBM patterns span only 3–5 accounts with 1 transaction per account in `Sep 6–10`, falling below the `D_i >= 1.50` high-precision threshold.
+- **Top Report (`RPT-SCENARIO_B-001` — `PAT-213`, `SCATTER-GATHER`)**: Recovers **9 accounts**, **26 relevant transactions**, and **3.6× population lift**.
 
-### Experiment 3 — Investigation Usefulness (`GRP-024`)
-Compared against inspecting a single flagged transaction alert (**2/14 entities, 14.3% coverage, 4.2% chronological completeness, 6 manual lookups**), AegisGraph's integrated `CONNECT + MONITOR` view opens **14/14 entities (100% coverage), 0 irrelevant connections, and 95.8% chronological completeness in 1 click**.
+### Experiment 3 — Investigation Usefulness (`PAT-213` Reconstruction)
+Single-alert inspection retrieves **2/10 entities (20.0%)** and **6.2% chronological completeness** (5 manual hops), whereas **AegisGraph `CONNECT + MONITOR`** retrieves **9/10 entities (90.0%)** and **68.8% chronological completeness in 1 click**.
 
 ### Experiment 4 — Delayed Feedback Evaluation
-Oracle eventual test metrics: **Precision = 0.5306, Recall = 0.5778**. At a **7-day review lag** (only 41.3% of labels matured), **naive evaluation** treating pending cases as negative reports Precision = **0.1020** (`ΔP = -0.4286` distortion!), whereas **maturity-aware cohort evaluation** tracks **0.2778** (and **0.4483** at day 10 vs naive **0.2653**), avoiding premature false-alarm model rollbacks.
+Oracle eventual test metrics: **Precision = 0.7296, Recall = 0.9859**. At a **6-day review lag** (64.8% matured), naive missing-as-negative evaluation distorts precision by **`-0.5076`** (`0.2221` vs maturity-aware `0.5282`), demonstrating why maturity-aware cohort tracking prevents premature model rollbacks.
 
 ---
 
-## 6. Ethical Guardrails, Limitations & Future Work
+## 6. Ethical Guardrails & Limitations
 
-1. **Synthetic Benchmark Limitation**: All metrics were measured on a controlled, deterministic synthetic network (`seed=42`). High precision/recall on Scenario B reflects cleanly separated behavioral dynamics; real banking graphs contain noisier identities, richer legitimate bursts (e.g., group travel, payroll aggregators), and adversarial structuring. External validation on large-scale IBM AMLSim exports and real anonymized data is mandatory before production claims.
-2. **Interpretation of Drift & Graph Links**: Neither a drift signal nor a shared device edge (`inferred_association`) constitutes proof of fraud. Household/family device sharing occurs routinely in retail banking.
-3. **Human Oversight & Model Governance**: Case reviews support 5 statuses (`pending`, `under_investigation`, `confirmed_suspicious`, `likely_legitimate`, `inconclusive`). Champion–challenger promotion requires explicit human sign-off; no automated retraining or account freezing exists in AegisGraph.
-4. **Proposed Extensions (Not Implemented)**: Scale-out to Neo4j/PostgreSQL partitioned graph storage, calibrated Platt/isotonic risk probabilities on matured cohorts, temporal GNN comparison benchmarks, and evidence-grounded (non-autonomous) LLM case-summary drafting.
+1. **Precision–Recall Tradeoff in Unsupervised Drift Attribution**: Requiring `D_i >= 1.50` and `>= 3` coherently shifting connected accounts yields **87.5% group precision** with low false positives, at the cost of missing smaller/low-velocity patterns (`4.76%` recall). Lowering `D_i` increases recall while raising false group attribution.
+2. **Slice Scope**: Evaluation uses a 22,180-transaction chronological slice of `HI-Small` (`Sep 1–10`) rather than all 5.08M rows; full-scale evaluation requires distributed graph/columnar storage.
+3. **Human Oversight**: No automated account freezing, criminal verdicts, or automated retraining on unverified feedback.

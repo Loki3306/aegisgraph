@@ -159,10 +159,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold text-slate-900 tabular-nums">
-              ₹{Math.round(data.mean_amount_current).toLocaleString('en-IN')}
+              ${Math.round(data.mean_amount_current).toLocaleString('en-US')}
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
-              vs ₹{Math.round(data.mean_amount_reference).toLocaleString('en-IN')} ref
+              vs ${Math.round(data.mean_amount_reference).toLocaleString('en-US')} ref
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
@@ -340,7 +340,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     {tx.sender_account_id} <span className="text-slate-400">→</span> {tx.receiver_id}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                    ₹{tx.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    ${tx.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-amber-700">
                     {tx.risk_score.toFixed(2)}

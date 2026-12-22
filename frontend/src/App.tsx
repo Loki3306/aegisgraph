@@ -45,7 +45,7 @@ export const App: React.FC = () => {
     setActiveWindow(win);
     setDetectQuadrant('');
     setDetectTxId(null);
-    setConnectQuery(win === 'scenario_b' ? { report_id: 'RPT-024' } : null);
+    setConnectQuery(null);
   };
 
   const handleFilterQuadrant = (q: QuadrantType) => {
