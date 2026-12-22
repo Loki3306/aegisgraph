@@ -13,7 +13,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-TX_TYPE_MAP = {"payment": 0, "transfer": 1, "payroll": 2, "cash_out": 3}
+TX_TYPE_MAP = {
+    "payment": 0, "transfer": 1, "payroll": 2, "cash_out": 3,
+    "cheque": 4, "credit_card": 5, "ach": 6, "cash": 7,
+    "reinvestment": 8, "wire": 9, "bitcoin": 10,
+}
 
 TX_ONLY_FEATURES = ["amount", "log_amount", "tx_type_code", "hour_of_day", "day_of_week"]
 

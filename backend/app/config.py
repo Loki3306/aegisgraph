@@ -24,74 +24,73 @@ CORS_ORIGINS = [
 ]
 
 # Timeline start & window definitions (60-day chronological stream)
-SIM_START_DATE = datetime(2026, 9, 1, 0, 0, 0, tzinfo=timezone.utc)
+SIM_START_DATE = datetime(2022, 9, 1, 0, 0, 0, tzinfo=timezone.utc)
 
 WINDOWS: dict[str, dict] = {
     "reference": {
         "key": "reference",
-        "label": "Reference Baseline (Days 1-30)",
+        "label": "Reference Baseline (Sep 1-5, 2022)",
         "start_day": 0,
-        "end_day": 29,
-        "description": "Historical normal customer activity with prior typologies for chronological training.",
+        "end_day": 4,
+        "description": "Historical IBM AMLSim HI-Small baseline and early laundering patterns for chronological training.",
     },
     "scenario_a": {
         "key": "scenario_a",
-        "label": "Scenario A: Widespread Seasonal Change (Days 31-45)",
+        "label": "Scenario A: Seasonal Counterfactual (Sep 6-10)",
         "short_label": "Scenario A (Seasonal)",
-        "start_day": 30,
-        "end_day": 44,
+        "start_day": 5,
+        "end_day": 9,
         "description": (
-            "Broad legitimate festive spending surge across unrelated accounts "
-            "(mean amount rises ~INR 2,400 -> ~INR 3,700) plus a connected legitimate supplier cohort."
+            "Counterfactual stress test over real IBM HI-Small background accounts (+55% seasonal spending "
+            "across 65% of normal accounts, emerging laundering patterns excluded)."
         ),
     },
     "scenario_b": {
         "key": "scenario_b",
-        "label": "Scenario B: Coordinated Network Change (Days 46-60)",
-        "short_label": "Scenario B (Network)",
-        "start_day": 45,
-        "end_day": 59,
+        "label": "Scenario B: Real IBM HI-Small Current Window (Sep 6-10)",
+        "short_label": "Scenario B (IBM HI-Small)",
+        "start_day": 5,
+        "end_day": 9,
         "description": (
-            "Bank-wide averages stay close to normal while coordinated connected account groups "
-            "exhibit elevated new-beneficiary transfers and rapid onward layering."
+            "Unmodified official IBM AMLSim HI-Small transactions (Sep 6-10, 2022) containing 184+ "
+            "emerging multi-account laundering patterns across real bank entities."
         ),
     },
 }
 
-# Chronological ML split (strictly no future leakage)
-TRAIN_END_DAY = 21  # Days 1-22
-VAL_END_DAY = 29    # Days 23-30
-TEST_START_DAY = 30 # Days 31-60
+# Chronological ML split on 10-day IBM HI-Small timeline (zero future leakage)
+TRAIN_END_DAY = 3   # Days 1-4 (Sep 1-4)
+VAL_END_DAY = 4     # Day 5 (Sep 5)
+TEST_START_DAY = 5  # Days 6-10 (Sep 6-10)
 
 # Separate signal thresholds for 2x2 Investigation Prioritisation Matrix
-# Conceptual prioritisation policy — calibrated via validation split, not criminal probability.
 TX_RISK_THRESHOLD = 0.50
-NETWORK_CHANGE_THRESHOLD = 1.50
+NETWORK_CHANGE_THRESHOLD = 1.35
 
-# Graph-Aware Drift Attribution feature weights (documented, interpretable, validated in Exp 2)
+# Graph-Aware Drift Attribution feature weights
 DRIFT_FEATURE_WEIGHTS: dict[str, float] = {
-    "tx_frequency": 0.18,
+    "tx_frequency": 0.20,
     "mean_amount": 0.08,
-    "unique_beneficiaries": 0.14,
+    "unique_beneficiaries": 0.16,
     "new_beneficiary_ratio": 0.24,
     "inflow_outflow_shift": 0.08,
-    "rapid_onward_ratio": 0.20,
+    "rapid_onward_ratio": 0.16,
     "counterparty_concentration": 0.08,
 }
 
 # Minimum reference stats floor to prevent near-zero variance explosions in z-score Δ_{i,j}
 DRIFT_FEATURE_FLOORS: dict[str, float] = {
-    "tx_frequency": 0.18,
-    "mean_amount": 900.0,
+    "tx_frequency": 0.20,
+    "mean_amount": 2000.0,
     "unique_beneficiaries": 1.2,
-    "new_beneficiary_ratio": 0.12,
-    "inflow_outflow_shift": 0.45,
-    "rapid_onward_ratio": 0.08,
-    "counterparty_concentration": 0.18,
+    "new_beneficiary_ratio": 0.15,
+    "inflow_outflow_shift": 0.50,
+    "rapid_onward_ratio": 0.10,
+    "counterparty_concentration": 0.20,
 }
 
 EPSILON = 1e-6
-MIN_ELEVATED_CHANGE_SCORE = 1.50
+MIN_ELEVATED_CHANGE_SCORE = 1.35
 MIN_COHERENCE_COSINE = 0.35
 MIN_GROUP_SIZE = 3
 BROAD_CHANGE_DIFFUSION_FRACTION = 0.22
