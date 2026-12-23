@@ -151,12 +151,282 @@ def _decompose_subgroups(sub_g: nx.Graph) -> list[list[str]]:
 
 
 @dataclass
+class DriftAttributionConfig:
+    """Configurable knobs for Graph-Aware Drift Attribution component & sensitivity ablations."""
+
+    min_elevated_score: float = MIN_ELEVATED_CHANGE_SCORE
+    use_coherence_filter: bool = True
+    min_coherence_cosine: float = MIN_COHERENCE_COSINE
+    use_originator_recovery: bool = True
+    use_variance_floors: bool = True
+    use_low_activity_damping: bool = True
+    use_typology_filter: bool = True
+    min_group_size: int = MIN_GROUP_SIZE
+    feature_weights: dict[str, float] | None = None
+    compute_subgroups: bool = True
+
+
+@dataclass
+class DriftWindowCache:
+    """Precomputed window tables so running 20+ ablation/sweep configs takes seconds."""
+
+    current_window_key: str
+    reference_window_key: str
+    ref_tx: pd.DataFrame
+    cur_tx: pd.DataFrame
+    ref_h1: pd.DataFrame
+    ref_h2: pd.DataFrame
+    ref_base: pd.DataFrame
+    cur_acct: pd.DataFrame
+    cur_active_ids: list[str]
+    all_acct_ids: list[str]
+    pop_std: dict[str, float]
+    observed_graph: nx.Graph
+    new_ben_senders: dict[str, set[str]]
+    accounts_meta: dict[str, dict[str, Any]]
+    customers_meta: dict[str, dict[str, Any]]
+
+
+@dataclass
 class MonitorWindowResult:
     response: dict[str, Any]
     account_change_scores: dict[str, float]
     account_report_map: dict[str, str]
     elevated_accounts: set[str]
     delta_df: pd.DataFrame
+
+
+def prepare_drift_window_cache(
+    scored_df: pd.DataFrame,
+    accounts_meta: dict[str, dict[str, Any]],
+    customers_meta: dict[str, dict[str, Any]],
+    current_window_key: str = "scenario_b",
+    reference_window_key: str = "reference",
+) -> DriftWindowCache:
+    """Precompute equal-horizon reference/current account vectors and transfer graph once."""
+    ref_cfg = WINDOWS[reference_window_key]
+    cur_cfg = WINDOWS[current_window_key]
+
+    ref_tx = scored_df[(scored_df["day_index"] >= ref_cfg["start_day"]) & (scored_df["day_index"] <= ref_cfg["end_day"])]
+    if current_window_key == "scenario_a":
+        w_df = scored_df[(scored_df["day_index"] >= cur_cfg["start_day"]) & (scored_df["day_index"] <= cur_cfg["end_day"])]
+        cur_tx = w_df[w_df["window_tag"] == "scenario_a"] if (w_df["window_tag"] == "scenario_a").any() else w_df
+    else:
+        cur_tx = scored_df[(scored_df["day_index"] >= cur_cfg["start_day"]) & (scored_df["day_index"] <= cur_cfg["end_day"])]
+    prior_to_cur = scored_df[scored_df["day_index"] < cur_cfg["start_day"]]
+
+    all_acct_ids = sorted(accounts_meta.keys())
+    mid_day = (ref_cfg["start_day"] + ref_cfg["end_day"]) // 2
+    ref_h1 = compute_account_window_features(
+        scored_df, ref_cfg["start_day"], mid_day, prior_tx_df=None, all_account_ids=all_acct_ids
+    ).set_index("account_id")
+    ref_h2 = compute_account_window_features(
+        scored_df, mid_day + 1, ref_cfg["end_day"],
+        prior_tx_df=scored_df[scored_df["day_index"] <= mid_day],
+        all_account_ids=all_acct_ids,
+    ).set_index("account_id")
+    cur_acct = compute_account_window_features(
+        pd.concat([prior_to_cur, cur_tx], ignore_index=True),
+        cur_cfg["start_day"],
+        cur_cfg["end_day"],
+        prior_tx_df=prior_to_cur,
+        all_account_ids=all_acct_ids,
+    ).set_index("account_id")
+
+    h1_span = max(1, mid_day - ref_cfg["start_day"] + 1)
+    h2_span = max(1, ref_cfg["end_day"] - mid_day)
+    cur_span = max(1, cur_cfg["end_day"] - cur_cfg["start_day"] + 1)
+    h1_scale = cur_span / h1_span
+    h2_scale = cur_span / h2_span
+
+    ref_base = ref_h2.copy()
+    for stable_col in ("tx_frequency", "mean_amount", "inflow_outflow_shift", "rapid_onward_ratio", "counterparty_concentration"):
+        ref_base[stable_col] = 0.5 * (ref_h1[stable_col] + ref_h2[stable_col])
+    ref_base["unique_beneficiaries"] = 0.5 * (ref_h1["unique_beneficiaries"] * h1_scale + ref_h2["unique_beneficiaries"] * h2_scale)
+
+    pop_std: dict[str, float] = {}
+    for k in BEHAVIORAL_KEYS:
+        vals = ref_base[k].to_numpy(dtype=float)
+        mad = float(np.median(np.abs(vals - np.median(vals)))) * 1.4826
+        std = float(np.std(vals))
+        pop_std[k] = max(std, mad, DRIFT_FEATURE_FLOORS[k])
+
+    observed_graph = nx.Graph()
+    cur_acc_txs = cur_tx[cur_tx["receiver_type"] == "account"]
+    for row in cur_acc_txs.itertuples(index=False):
+        u, v = row.sender_account_id, row.receiver_id
+        if u in accounts_meta and v in accounts_meta and u != v and not observed_graph.has_edge(u, v):
+            observed_graph.add_edge(u, v, edge_kind="transfer", weight=1)
+
+    new_ben_senders: dict[str, set[str]] = defaultdict(set)
+    prior_bens = set(zip(prior_to_cur["sender_account_id"], prior_to_cur["receiver_id"]))
+    for row in cur_tx[cur_tx["receiver_type"] == "beneficiary"].itertuples(index=False):
+        if (row.sender_account_id, row.receiver_id) not in prior_bens:
+            new_ben_senders[row.receiver_id].add(row.sender_account_id)
+
+    cur_active_ids = cur_acct[cur_acct["tx_count"] > 0].index.tolist()
+    return DriftWindowCache(
+        current_window_key=current_window_key,
+        reference_window_key=reference_window_key,
+        ref_tx=ref_tx,
+        cur_tx=cur_tx,
+        ref_h1=ref_h1,
+        ref_h2=ref_h2,
+        ref_base=ref_base,
+        cur_acct=cur_acct,
+        cur_active_ids=cur_active_ids,
+        all_acct_ids=all_acct_ids,
+        pop_std=pop_std,
+        observed_graph=observed_graph,
+        new_ben_senders=new_ben_senders,
+        accounts_meta=accounts_meta,
+        customers_meta=customers_meta,
+    )
+
+
+def run_attribution_from_cache(
+    cache: DriftWindowCache,
+    config: DriftAttributionConfig | None = None,
+) -> dict[str, Any]:
+    """Fast Level-B Graph-Aware Drift Attribution runner on precomputed window tables."""
+    cfg = config or DriftAttributionConfig()
+    weights = cfg.feature_weights if cfg.feature_weights is not None else DRIFT_FEATURE_WEIGHTS
+
+    cur_acct = cache.cur_acct
+    ref_base = cache.ref_base
+    ref_h1 = cache.ref_h1
+    ref_h2 = cache.ref_h2
+    cur_active_set = set(cache.cur_active_ids)
+
+    # Vectorized computation of Delta_{i,j} and D_i over active accounts
+    active_idx = cache.cur_active_ids
+    cur_mat = cur_acct.loc[active_idx, BEHAVIORAL_KEYS].to_numpy(dtype=float)
+    ref_mat = ref_base.loc[active_idx, BEHAVIORAL_KEYS].to_numpy(dtype=float)
+    h1_mat = ref_h1.loc[active_idx, BEHAVIORAL_KEYS].to_numpy(dtype=float)
+    h2_mat = ref_h2.loc[active_idx, BEHAVIORAL_KEYS].to_numpy(dtype=float)
+    tx_cnt_arr = cur_acct.loc[active_idx, "tx_count"].to_numpy(dtype=float)
+
+    acc_std_mat = 0.5 * np.abs(h1_mat - h2_mat)
+    if cfg.use_variance_floors:
+        floor_vec = np.array([max(cache.pop_std[k] * 0.65, DRIFT_FEATURE_FLOORS[k]) for k in BEHAVIORAL_KEYS], dtype=float)
+        sigma_mat = np.maximum(acc_std_mat, floor_vec)
+    else:
+        sigma_mat = np.maximum(acc_std_mat, 1e-3)
+
+    delta_mat = np.clip((cur_mat - ref_mat) / (sigma_mat + EPSILON), -8.0, 8.0)
+
+    w_vec = np.array([weights.get(k, 0.0) for k in BEHAVIORAL_KEYS], dtype=float)
+    directional_mask = np.array([k in COHERENCE_KEYS for k in BEHAVIORAL_KEYS], dtype=bool)
+    mag_mat = np.where(directional_mask, np.maximum(0.0, delta_mat), np.abs(delta_mat))
+    d_arr = mag_mat @ w_vec
+    if cfg.use_low_activity_damping:
+        d_arr = np.where(tx_cnt_arr < 2, d_arr * 0.45, d_arr)
+
+    account_change_scores: dict[str, float] = {aid: float(d_arr[i]) for i, aid in enumerate(active_idx)}
+    acct_row_idx = {aid: i for i, aid in enumerate(active_idx)}
+    coh_col_idx = [BEHAVIORAL_KEYS.index(k) for k in COHERENCE_KEYS]
+    new_ben_col = BEHAVIORAL_KEYS.index("new_beneficiary_ratio")
+    rapid_col = BEHAVIORAL_KEYS.index("rapid_onward_ratio")
+    amt_col = BEHAVIORAL_KEYS.index("mean_amount")
+
+    elevated_accounts = {aid for aid in active_idx if account_change_scores[aid] >= cfg.min_elevated_score}
+
+    coh_graph = nx.Graph()
+    for aid in elevated_accounts:
+        coh_graph.add_node(aid)
+
+    for u, v in cache.observed_graph.edges():
+        if u in elevated_accounts and v in elevated_accounts:
+            if not cfg.use_coherence_filter:
+                coh_graph.add_edge(u, v)
+            else:
+                vu = np.maximum(0.0, delta_mat[acct_row_idx[u], coh_col_idx])
+                vv = np.maximum(0.0, delta_mat[acct_row_idx[v], coh_col_idx])
+                if _cosine(vu, vv) >= cfg.min_coherence_cosine:
+                    coh_graph.add_edge(u, v)
+
+    for _ben_id, senders in cache.new_ben_senders.items():
+        elev_senders = sorted(s for s in senders if s in elevated_accounts)
+        for i in range(len(elev_senders)):
+            for j in range(i + 1, len(elev_senders)):
+                u, v = elev_senders[i], elev_senders[j]
+                if not coh_graph.has_edge(u, v):
+                    if not cfg.use_coherence_filter:
+                        coh_graph.add_edge(u, v)
+                    else:
+                        vu = np.maximum(0.0, delta_mat[acct_row_idx[u], coh_col_idx])
+                        vv = np.maximum(0.0, delta_mat[acct_row_idx[v], coh_col_idx])
+                        if _cosine(vu, vv) >= cfg.min_coherence_cosine + 0.10:
+                            coh_graph.add_edge(u, v)
+
+    cur_tx = cache.cur_tx
+    total_D = float(d_arr.sum()) + EPSILON
+    n_total_active = max(1, len(active_idx))
+
+    groups_flagged: list[dict[str, Any]] = []
+    for comp in nx.connected_components(coh_graph):
+        if len(comp) < cfg.min_group_size:
+            continue
+        seed_members = set(comp)
+        expanded = set(seed_members)
+        if cfg.use_originator_recovery:
+            # Inspect only 1-hop neighbors of seed members for speed
+            nbrs: set[str] = set()
+            for s in seed_members:
+                if s in cache.observed_graph:
+                    nbrs.update(cache.observed_graph.neighbors(s))
+            for nbr_node in nbrs:
+                if nbr_node in expanded or nbr_node not in cur_active_set:
+                    continue
+                if account_change_scores.get(nbr_node, 0.0) < 0.58:
+                    continue
+                idx_n = acct_row_idx[nbr_node]
+                if delta_mat[idx_n, new_ben_col] >= 0.5 or delta_mat[idx_n, amt_col] >= 1.5:
+                    expanded.add(nbr_node)
+
+        members = sorted(expanded)
+        member_set = set(members)
+        group_D = float(sum(account_change_scores.get(m, 0.0) for m in members))
+        attr_share = group_D / total_D
+        conc_lift = attr_share / max(len(members) / n_total_active, EPSILON)
+
+        internal_txs = cur_tx[
+            (cur_tx["sender_account_id"].isin(member_set)) & (cur_tx["receiver_id"].isin(member_set))
+        ]
+        new_ben_txs = cur_tx[
+            (cur_tx["sender_account_id"].isin(member_set))
+            & (~cur_tx["receiver_id"].isin(member_set))
+            & (cur_tx["is_new_beneficiary"] == 1)
+        ]
+        support_ids = list(set(internal_txs["id"].tolist()) | set(new_ben_txs["id"].tolist()))
+        new_ben_ids = sorted(new_ben_txs["receiver_id"].unique().tolist())
+
+        mean_new_ben_delta = float(np.mean([delta_mat[acct_row_idx[m], new_ben_col] for m in members if m in acct_row_idx]))
+        mean_rapid_delta = float(np.mean([delta_mat[acct_row_idx[m], rapid_col] for m in members if m in acct_row_idx]))
+        if cfg.use_typology_filter:
+            is_typology_like = (mean_new_ben_delta >= 1.0 or len(new_ben_ids) >= 2) and mean_rapid_delta >= 1.0
+        else:
+            is_typology_like = True
+
+        if is_typology_like:
+            groups_flagged.append(
+                {
+                    "account_ids": members,
+                    "transaction_ids": support_ids,
+                    "new_ben_ids": new_ben_ids,
+                    "attribution_share": round(attr_share, 4),
+                    "concentration_lift": round(conc_lift, 2),
+                    "mean_change_score": round(group_D / len(members), 3),
+                }
+            )
+
+    return {
+        "elevated_accounts": elevated_accounts,
+        "elevated_count": len(elevated_accounts),
+        "total_active_accounts": n_total_active,
+        "account_change_scores": account_change_scores,
+        "groups_flagged": groups_flagged,
+    }
 
 
 def run_drift_monitoring(
@@ -166,8 +436,12 @@ def run_drift_monitoring(
     entity_links: list[dict[str, Any]],
     current_window_key: str = "scenario_b",
     reference_window_key: str = "reference",
+    config: DriftAttributionConfig | None = None,
 ) -> MonitorWindowResult:
     """Run Level A global drift + Level B Graph-Aware Drift Attribution for a time window pair."""
+    cfg = config or DriftAttributionConfig()
+    active_weights = cfg.feature_weights if cfg.feature_weights is not None else DRIFT_FEATURE_WEIGHTS
+
     ref_cfg = WINDOWS[reference_window_key]
     cur_cfg = WINDOWS[current_window_key]
 
@@ -353,17 +627,20 @@ def run_drift_monitoring(
             mu_ref = float(ref_row[k])
             # Robust per-account dispersion bounded below by population floor to prevent div-by-0 explosions
             acc_std = float(np.std([float(h1_row[k]), float(h2_row[k])]))
-            sigma_ref = max(acc_std, pop_std[k] * 0.65, DRIFT_FEATURE_FLOORS[k])
+            if cfg.use_variance_floors:
+                sigma_ref = max(acc_std, pop_std[k] * 0.65, DRIFT_FEATURE_FLOORS[k])
+            else:
+                sigma_ref = max(acc_std, 1e-3)
             delta = (float(cur_row[k]) - mu_ref) / (sigma_ref + EPSILON)
             delta = float(np.clip(delta, -8.0, 8.0))
             d_map[k] = round(delta, 3)
 
             # Weight upward behavioral anomalies fully; penalize extreme decreases gently
             mag = max(0.0, delta) if k in ("new_beneficiary_ratio", "rapid_onward_ratio", "tx_frequency", "unique_beneficiaries") else abs(delta)
-            d_score += DRIFT_FEATURE_WEIGHTS[k] * mag
+            d_score += active_weights.get(k, 0.0) * mag
 
         # Require minimum current-window activity to reduce single-tx variance noise
-        if cur_row["tx_count"] < 2:
+        if cfg.use_low_activity_damping and cur_row["tx_count"] < 2:
             d_score *= 0.45
 
         d_score = round(float(d_score), 4)
@@ -389,7 +666,7 @@ def run_drift_monitoring(
     active_scores = [account_change_scores[aid] for aid in cur_active.index]
     elevated_accounts = {
         aid for aid in cur_active.index
-        if account_change_scores[aid] >= MIN_ELEVATED_CHANGE_SCORE
+        if account_change_scores[aid] >= cfg.min_elevated_score
     }
     # Diffusion metric: fraction of active accounts experiencing noticeable amount or frequency shift
     diffusion_hits = 0
@@ -434,9 +711,12 @@ def run_drift_monitoring(
 
     for u, v in observed_graph.edges():
         if u in elevated_accounts and v in elevated_accounts:
-            sim = _cosine(delta_pos_vecs[u], delta_pos_vecs[v])
-            if sim >= MIN_COHERENCE_COSINE:
-                coh_graph.add_edge(u, v, coherence=round(sim, 3), via="transfer")
+            if not cfg.use_coherence_filter:
+                coh_graph.add_edge(u, v, coherence=1.0, via="transfer")
+            else:
+                sim = _cosine(delta_pos_vecs[u], delta_pos_vecs[v])
+                if sim >= cfg.min_coherence_cosine:
+                    coh_graph.add_edge(u, v, coherence=round(sim, 3), via="transfer")
 
     # Add shared newly-observed beneficiary co-transfer edges if both are elevated & coherent
     for ben_id, senders in new_ben_senders.items():
@@ -445,32 +725,34 @@ def run_drift_monitoring(
             for j in range(i + 1, len(elev_senders)):
                 u, v = elev_senders[i], elev_senders[j]
                 if not coh_graph.has_edge(u, v):
-                    sim = _cosine(delta_pos_vecs[u], delta_pos_vecs[v])
-                    if sim >= MIN_COHERENCE_COSINE + 0.10:
-                        coh_graph.add_edge(u, v, coherence=round(sim, 3), via=f"shared_new_ben:{ben_id}")
+                    if not cfg.use_coherence_filter:
+                        coh_graph.add_edge(u, v, coherence=1.0, via=f"shared_new_ben:{ben_id}")
+                    else:
+                        sim = _cosine(delta_pos_vecs[u], delta_pos_vecs[v])
+                        if sim >= cfg.min_coherence_cosine + 0.10:
+                            coh_graph.add_edge(u, v, coherence=round(sim, 3), via=f"shared_new_ben:{ben_id}")
 
     # Collect candidate groups (with 1-hop originator/bridge recovery for pure senders
     # feeding directly into an elevated coherent component with non-trivial shift D_i >= 0.58)
     candidate_groups: list[dict[str, Any]] = []
     n_total_active = max(1, len(cur_active))
     for comp in nx.connected_components(coh_graph):
-        if len(comp) < MIN_GROUP_SIZE:
+        if len(comp) < cfg.min_group_size:
             continue
         seed_members = set(comp)
         expanded = set(seed_members)
-        for nbr_node in list(observed_graph.nodes()):
-            if nbr_node in expanded:
-                continue
-            if account_change_scores.get(nbr_node, 0.0) < 0.58:
-                continue
-            # Must share direct transfer edge with a seed member AND exhibit new-beneficiary
-            # or amount-ratio elevation (prevents absorbing unrelated background accounts).
-            connected_to_seed = any(observed_graph.has_edge(nbr_node, s) for s in seed_members)
-            if not connected_to_seed:
-                continue
-            dm_n = delta_dicts.get(nbr_node, {})
-            if dm_n.get("new_beneficiary_ratio", 0.0) >= 0.5 or dm_n.get("mean_amount", 0.0) >= 1.5:
-                expanded.add(nbr_node)
+        if cfg.use_originator_recovery:
+            for nbr_node in list(observed_graph.nodes()):
+                if nbr_node in expanded:
+                    continue
+                if account_change_scores.get(nbr_node, 0.0) < 0.58:
+                    continue
+                connected_to_seed = any(observed_graph.has_edge(nbr_node, s) for s in seed_members)
+                if not connected_to_seed:
+                    continue
+                dm_n = delta_dicts.get(nbr_node, {})
+                if dm_n.get("new_beneficiary_ratio", 0.0) >= 0.5 or dm_n.get("mean_amount", 0.0) >= 1.5:
+                    expanded.add(nbr_node)
 
         members = sorted(expanded)
         sub_g = observed_graph.subgraph(members).copy()
@@ -498,9 +780,12 @@ def run_drift_monitoring(
         # change from uniform legitimate seasonal amount bumps (e.g., GRP-LEGIT-01)
         mean_new_ben_delta = float(np.mean([delta_dicts[m]["new_beneficiary_ratio"] for m in members]))
         mean_rapid_delta = float(np.mean([delta_dicts[m]["rapid_onward_ratio"] for m in members]))
-        is_typology_like = (mean_new_ben_delta >= 1.0 or len(new_ben_ids) >= 2) and mean_rapid_delta >= 1.0
+        if cfg.use_typology_filter:
+            is_typology_like = (mean_new_ben_delta >= 1.0 or len(new_ben_ids) >= 2) and mean_rapid_delta >= 1.0
+        else:
+            is_typology_like = True
 
-        subgroups = _decompose_subgroups(sub_g)
+        subgroups = _decompose_subgroups(sub_g) if cfg.compute_subgroups else [members]
 
         candidate_groups.append(
             {
@@ -537,8 +822,8 @@ def run_drift_monitoring(
         regime = "BROAD_BEHAVIOURAL_CHANGE"
         regime_label = "Broad Behavioural Change — Review for Seasonality"
         regime_explanation = (
-            f"Transaction amount shifted from INR {amt_metric['reference_mean']:,.0f} to "
-            f"INR {amt_metric['current_mean']:,.0f} (PSI {amt_metric['psi']:.3f}, KS {amt_metric['ks_stat']:.3f}), "
+            f"Transaction amount shifted from USD {amt_metric['reference_mean']:,.0f} to "
+            f"USD {amt_metric['current_mean']:,.0f} (PSI {amt_metric['psi']:.3f}, KS {amt_metric['ks_stat']:.3f}), "
             f"with {diffusion_fraction * 100:.1f}% of active accounts shifting across mostly disconnected relationships. "
             "No concentrated coordinated new-beneficiary/rapid-onward cluster dominates, so this is classified as "
             "a broad behavioural change rather than a suspicious network alert."
@@ -549,8 +834,8 @@ def run_drift_monitoring(
         top_lift = top_group["concentration_lift"] if top_group else 1.0
         top_share = (top_group["attribution_share"] * 100) if top_group else 0.0
         regime_explanation = (
-            f"Global transaction mean moved modestly (INR {amt_metric['reference_mean']:,.0f} -> "
-            f"INR {amt_metric['current_mean']:,.0f}, PSI {amt_metric['psi']:.3f}), yet Graph-Aware Drift Attribution "
+            f"Global transaction mean moved (USD {amt_metric['reference_mean']:,.0f} -> "
+            f"USD {amt_metric['current_mean']:,.0f}, PSI {amt_metric['psi']:.3f}), yet Graph-Aware Drift Attribution "
             f"isolated {sum(1 for g in candidate_groups if g['is_typology_like'])} concentrated connected group(s). "
             f"The top group accounts for {top_share:.1f}% of total behavioral change score "
             f"({top_lift:.1f}x its population share), warranting evidence-led human investigation."

@@ -21,6 +21,30 @@ TX_TYPE_MAP = {
 
 TX_ONLY_FEATURES = ["amount", "log_amount", "tx_type_code", "hour_of_day", "day_of_week"]
 
+# Named feature groups for progressive & Leave-One-Feature-Group-Out (LOFO) ablations
+GROUP_TX_BASE = ["amount", "tx_type_code", "hour_of_day", "day_of_week", "is_night_tx"]
+GROUP_VELOCITY = ["sender_tx_count_7d", "receiver_tx_count_7d", "hours_since_prev_tx"]
+GROUP_AMOUNT_HIST = ["sender_hist_mean_amount", "amount_to_hist_mean_ratio"]
+GROUP_COUNTERPARTY = ["sender_unique_beneficiaries_30d", "is_new_beneficiary", "sender_counterparty_hhi_30d"]
+GROUP_PASSTHROUGH = ["is_rapid_onward_transfer", "sender_inflow_outflow_ratio_7d"]
+GROUP_GRAPH_TOPOLOGY = [
+    "sender_out_degree_7d",
+    "sender_in_degree_7d",
+    "receiver_in_degree_7d",
+    "receiver_out_degree_7d",
+    "is_reciprocal_pair",
+]
+
+FEATURE_GROUPS: dict[str, list[str]] = {
+    "tx_base": GROUP_TX_BASE,
+    "velocity": GROUP_VELOCITY,
+    "amount_hist": GROUP_AMOUNT_HIST,
+    "counterparty": GROUP_COUNTERPARTY,
+    "passthrough": GROUP_PASSTHROUGH,
+    "graph_topology": GROUP_GRAPH_TOPOLOGY,
+}
+
+# Backward-compatible behavioral feature list (without graph topology)
 BEHAVIORAL_FEATURES = [
     "amount",
     "log_amount",
@@ -40,8 +64,17 @@ BEHAVIORAL_FEATURES = [
     "sender_counterparty_hhi_30d",
 ]
 
+FULL_FEATURES = (
+    GROUP_TX_BASE
+    + GROUP_VELOCITY
+    + GROUP_AMOUNT_HIST
+    + GROUP_COUNTERPARTY
+    + GROUP_PASSTHROUGH
+    + GROUP_GRAPH_TOPOLOGY
+)
+
 FEATURE_LABELS: dict[str, str] = {
-    "amount": "Transaction amount (INR)",
+    "amount": "Transaction amount (USD)",
     "log_amount": "Log transaction amount",
     "tx_type_code": "Transaction type",
     "hour_of_day": "Hour of day",
@@ -57,6 +90,11 @@ FEATURE_LABELS: dict[str, str] = {
     "is_rapid_onward_transfer": "Rapid onward transfer (<=2h after inflow)",
     "sender_inflow_outflow_ratio_7d": "Sender 7d inflow/outflow ratio",
     "sender_counterparty_hhi_30d": "Counterparty concentration (HHI 30d)",
+    "sender_out_degree_7d": "Sender 7d distinct out-degree",
+    "sender_in_degree_7d": "Sender 7d distinct in-degree",
+    "receiver_in_degree_7d": "Receiver 7d distinct in-degree",
+    "receiver_out_degree_7d": "Receiver 7d distinct out-degree",
+    "is_reciprocal_pair": "Reciprocal transfer edge seen",
 }
 
 
@@ -69,6 +107,9 @@ def compute_causal_transaction_features(tx_rows: list[dict[str, Any]]) -> pd.Dat
     in_times_7d: dict[str, deque] = defaultdict(deque)
     out_amts_7d: dict[str, deque] = defaultdict(deque)  # (ts, amount)
     in_amts_7d: dict[str, deque] = defaultdict(deque)   # (ts, amount)
+    out_edges_7d: dict[str, deque] = defaultdict(deque) # (ts, receiver)
+    in_edges_7d: dict[str, deque] = defaultdict(deque)  # (ts, sender)
+    seen_directed_edges: set[tuple[str, str]] = set()
     last_inflow: dict[str, tuple[Any, float]] = {}
     last_out_ts: dict[str, Any] = {}
     sender_seen_receivers: dict[str, set[str]] = defaultdict(set)
@@ -102,8 +143,22 @@ def compute_causal_transaction_features(tx_rows: list[dict[str, Any]]) -> pd.Dat
             out_amts_7d[s].popleft()
         while in_amts_7d[s] and ts - in_amts_7d[s][0][0] > seven_d:
             in_amts_7d[s].popleft()
+        while out_edges_7d[s] and ts - out_edges_7d[s][0][0] > seven_d:
+            out_edges_7d[s].popleft()
+        while in_edges_7d[s] and ts - in_edges_7d[s][0][0] > seven_d:
+            in_edges_7d[s].popleft()
+        while out_edges_7d[r] and ts - out_edges_7d[r][0][0] > seven_d:
+            out_edges_7d[r].popleft()
+        while in_edges_7d[r] and ts - in_edges_7d[r][0][0] > seven_d:
+            in_edges_7d[r].popleft()
         while sender_receivers_30d[s] and ts - sender_receivers_30d[s][0][0] > thirty_d:
             sender_receivers_30d[s].popleft()
+
+        s_out_deg_7d = len({nbr for _, nbr in out_edges_7d[s]})
+        s_in_deg_7d = len({nbr for _, nbr in in_edges_7d[s]})
+        r_in_deg_7d = len({nbr for _, nbr in in_edges_7d[r]})
+        r_out_deg_7d = len({nbr for _, nbr in out_edges_7d[r]})
+        is_reciprocal = 1 if (r, s) in seen_directed_edges else 0
 
         s_cnt_7d = len(out_times_7d[s])
         r_cnt_7d = len(in_times_7d[r]) + len(out_times_7d[r])
@@ -167,6 +222,11 @@ def compute_causal_transaction_features(tx_rows: list[dict[str, Any]]) -> pd.Dat
                 "chain_delta_minutes": chain_delta_min,
                 "sender_inflow_outflow_ratio_7d": round(float(min(io_ratio_7d, 10.0)), 3),
                 "sender_counterparty_hhi_30d": round(float(hhi_30d), 4),
+                "sender_out_degree_7d": s_out_deg_7d,
+                "sender_in_degree_7d": s_in_deg_7d,
+                "receiver_in_degree_7d": r_in_deg_7d,
+                "receiver_out_degree_7d": r_out_deg_7d,
+                "is_reciprocal_pair": is_reciprocal,
                 "is_suspicious": int(tx["is_suspicious"]),
                 "typology": tx["typology"],
                 "scenario_group_id": tx.get("scenario_group_id"),
@@ -176,6 +236,9 @@ def compute_causal_transaction_features(tx_rows: list[dict[str, Any]]) -> pd.Dat
         # Update rolling state AFTER emitting features for current transaction
         out_times_7d[s].append(ts)
         out_amts_7d[s].append((ts, amt))
+        out_edges_7d[s].append((ts, r))
+        in_edges_7d[r].append((ts, s))
+        seen_directed_edges.add((s, r))
         last_out_ts[s] = ts
         sender_amt_sum[s] += amt
         sender_amt_cnt[s] += 1

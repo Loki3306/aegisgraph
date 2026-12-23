@@ -9,6 +9,8 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_CACHE_DIR = BASE_DIR / "data_cache"
 DATA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+MODELS_STORE_DIR = BASE_DIR / "models_store"
+MODELS_STORE_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_SQLITE_URL = f"sqlite:///{(DATA_CACHE_DIR / 'aegisgraph.db').as_posix()}"
 DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_SQLITE_URL)
@@ -41,8 +43,8 @@ WINDOWS: dict[str, dict] = {
         "start_day": 5,
         "end_day": 9,
         "description": (
-            "Counterfactual stress test over real IBM HI-Small background accounts (+55% seasonal spending "
-            "across 65% of normal accounts, emerging laundering patterns excluded)."
+            "Counterfactual stress test over real IBM HI-Small background accounts (2.25x seasonal spending "
+            "across 65% of normal transactions, emerging laundering patterns excluded)."
         ),
     },
     "scenario_b": {
