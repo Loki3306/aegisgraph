@@ -1,4 +1,5 @@
 import type {
+  AblationsApiResponse,
   CaseDecision,
   CaseFeedback,
   EvaluationResponse,
@@ -109,4 +110,6 @@ export const api = {
     }),
 
   getExperiments: () => fetchJson<ExperimentResults>('/api/experiments/results'),
+
+  getAblations: () => fetchJson<AblationsApiResponse>('/api/experiments/ablations'),
 };

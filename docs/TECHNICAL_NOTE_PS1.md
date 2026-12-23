@@ -57,15 +57,16 @@ Compares Reference (`Sep 1–5`) vs Current (`Sep 6–10`) using **quantile-binn
 
 Full auto-generated tables reside in [`docs/EXPERIMENT_RESULTS.md`](EXPERIMENT_RESULTS.md).
 
-### Experiment 1 — Chronological Transaction Detection
-| Model | Threshold | Precision | Recall | F1 | PR-AUC | P@100 | TP / FP / FN / TN |
-|---|---:|---:|---:|---:|---:|---:|---|
-| `rule_baseline` | 0.45 | 0.3979 | 0.1708 | 0.2390 | 0.2792 | 0.5000 | 267 / 404 / 1296 / 8781 |
-| `xgb_tx_only` | 0.55 | 0.5590 | 0.9757 | 0.7108 | 0.7645 | 0.9100 | 1525 / 1203 / 38 / 7982 |
-| **`xgb_behavioral`** | 0.50 | 0.7109 | **0.9878** | 0.8268 | **0.9185** | **0.9900** | 1544 / 628 / 19 / 8557 |
-| **`aegis_hybrid`** | 0.50 | **0.7296** | 0.9859 | **0.8386** | 0.9091 | 0.9800 | 1541 / 571 / 22 / 8614 |
+### Experiment 1 — Chronological Transaction Detection (Persisted Models)
+| Model | Threshold | Precision | Recall | F1 | PR-AUC | P@50 | P@100 | FP |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `rule_baseline` | 0.45 | 0.3979 | 0.1708 | 0.2390 | 0.2792 | 0.5600 | 0.5000 | 404 |
+| `xgb_tx_only` | 0.72 | 0.6891 | 0.8989 | 0.7801 | 0.8160 | 0.8400 | 0.8500 | 634 |
+| `xgb_behavioral` | 0.84 | 0.8063 | **0.9322** | 0.8647 | 0.9083 | 0.9800 | **0.9900** | 350 |
+| **`xgb_full_graph`** | 0.90 | 0.8208 | 0.9200 | 0.8676 | **0.9270** | **1.0000** | **0.9900** | 314 |
+| **`aegis_hybrid`** | 0.30 | **0.8245** | 0.9290 | **0.8736** | 0.9224 | 0.9800 | 0.9700 | **309** |
 
-Causal behavioral features lift PR-AUC from **0.7645 → 0.9185 (+0.1540)** and cut false positives by **52.5% (1,203 → 571)** vs transaction-only XGBoost.
+Platt calibration (fit strictly on Validation `Sep 5`) reduces `xgb_full_graph` **Brier score** from `0.04737 → 0.02924` (**−38.3%**) and **10-bin ECE** from `0.06922 → 0.01148` (**−83.4%**). Full multi-seed progressive, LOFO, 6-model-family, per-typology, and `MONITOR` component / $\tau_D$ ablations are documented in [`docs/ABLATION_STUDY.md`](ABLATION_STUDY.md).
 
 ### Experiment 2 — Graph-Aware Drift Attribution (126 Emerging IBM Patterns)
 | Method | Group Precision | Group Recall | Entity Recovery F1 | Evidence Precision | False Attr. Rate | Delay (d) |

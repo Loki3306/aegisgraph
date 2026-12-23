@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, FlaskConical, ShieldCheck } from 'lucide-react';
 import { api } from '../api/client';
-import type { CaseDecision, CaseFeedback, EvaluationResponse, ExperimentResults } from '../types';
+import type {
+  AblationsApiResponse,
+  CaseDecision,
+  CaseFeedback,
+  EvaluationResponse,
+  ExperimentResults,
+} from '../types';
 import { PlotlyChart } from './PlotlyChart';
 
 export interface PrefillCaseDraft {
@@ -35,6 +41,7 @@ export const FeedbackExperimentsTab: React.FC<FeedbackExperimentsTabProps> = ({
   const [cases, setCases] = useState<CaseFeedback[]>([]);
   const [evaluation, setEvaluation] = useState<EvaluationResponse | null>(null);
   const [experiments, setExperiments] = useState<ExperimentResults | null>(null);
+  const [ablationData, setAblationData] = useState<AblationsApiResponse | null>(null);
 
   const [reviewer, setReviewer] = useState('Senior Investigator');
   const [decision, setDecision] = useState<CaseDecision>('under_investigation');
@@ -46,10 +53,16 @@ export const FeedbackExperimentsTab: React.FC<FeedbackExperimentsTabProps> = ({
   const [toast, setToast] = useState<string | null>(null);
 
   const loadAll = async () => {
-    const [c, ev, ex] = await Promise.all([api.listCases(), api.getEvaluation(), api.getExperiments()]);
+    const [c, ev, ex, ab] = await Promise.all([
+      api.listCases(),
+      api.getEvaluation(),
+      api.getExperiments(),
+      api.getAblations().catch(() => null),
+    ]);
     setCases(c);
     setEvaluation(ev);
     setExperiments(ex);
+    setAblationData(ab);
   };
 
   useEffect(() => {
@@ -483,7 +496,7 @@ export const FeedbackExperimentsTab: React.FC<FeedbackExperimentsTabProps> = ({
             {/* Exp 3 */}
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-                Experiment 3 — Investigation Usefulness (GRP-024)
+                Experiment 3 — Investigation Usefulness
               </h3>
               <table className="w-full text-xs text-left border border-slate-200 rounded-lg overflow-hidden">
                 <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
@@ -514,6 +527,245 @@ export const FeedbackExperimentsTab: React.FC<FeedbackExperimentsTabProps> = ({
               </table>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Trained Models & Comprehensive Ablation Studies */}
+      {ablationData && (ablationData.training_manifest || ablationData.ablations) && (
+        <div className="card p-5 space-y-6">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Trained Model Artifacts &amp; Ablation Studies (DETECT + MONITOR)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Persisted early-stopped XGBoost + Platt calibrator artifacts tuned strictly on Validation (Sep 5), with
+              multi-seed feature-group, architecture, component, and threshold-sensitivity ablations.
+            </p>
+          </div>
+
+          {ablationData.training_manifest && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+              <div className="xl:col-span-6 space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-blue-800">
+                  Persisted Model Training Summary ({ablationData.training_manifest.model_version})
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
+                    <div className="text-[10px] text-slate-500">Best Iter</div>
+                    <div className="font-mono font-bold text-sm">
+                      {ablationData.training_manifest.best_config.best_iteration}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
+                    <div className="text-[10px] text-slate-500">Val PR-AUC</div>
+                    <div className="font-mono font-bold text-sm text-blue-800">
+                      {ablationData.training_manifest.best_config.val_pr_auc.toFixed(4)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
+                    <div className="text-[10px] text-slate-500">Raw → Cal Brier</div>
+                    <div className="font-mono font-bold text-[11px] mt-0.5">
+                      {ablationData.training_manifest.test_metrics.xgb_full_graph?.brier.toFixed(4)} →{' '}
+                      {ablationData.training_manifest.test_metrics.xgb_full_calibrated?.brier.toFixed(4)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
+                    <div className="text-[10px] text-slate-500">Raw → Cal ECE</div>
+                    <div className="font-mono font-bold text-[11px] mt-0.5 text-emerald-700">
+                      {ablationData.training_manifest.test_metrics.xgb_full_graph?.ece.toFixed(4)} →{' '}
+                      {ablationData.training_manifest.test_metrics.xgb_full_calibrated?.ece.toFixed(4)}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5 font-mono">
+                  max_depth={ablationData.training_manifest.best_config.params.max_depth} • lr=
+                  {ablationData.training_manifest.best_config.params.learning_rate} • reg_lambda=
+                  {ablationData.training_manifest.best_config.params.reg_lambda} • val_thr=
+                  {ablationData.training_manifest.best_config.val_best_threshold} • hyb_alpha=
+                  {ablationData.training_manifest.best_config.hybrid_alpha_ml}
+                </div>
+              </div>
+
+              <div className="xl:col-span-6">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Early-Stopped Learning Curve (Train vs Val PR-AUC)
+                </h3>
+                <PlotlyChart
+                  height={210}
+                  data={[
+                    {
+                      type: 'scatter',
+                      mode: 'lines',
+                      name: 'Train AUCPR',
+                      x: (ablationData.training_manifest.learning_curves.xgb_full_graph || []).map((p) => p.round),
+                      y: (ablationData.training_manifest.learning_curves.xgb_full_graph || []).map((p) => p.train_aucpr),
+                      line: { color: '#1E40AF', width: 2 },
+                    },
+                    {
+                      type: 'scatter',
+                      mode: 'lines',
+                      name: 'Val AUCPR (Sep 5)',
+                      x: (ablationData.training_manifest.learning_curves.xgb_full_graph || []).map((p) => p.round),
+                      y: (ablationData.training_manifest.learning_curves.xgb_full_graph || []).map((p) => p.val_aucpr),
+                      line: { color: '#0F766E', width: 2.5 },
+                    },
+                  ]}
+                  layout={{
+                    margin: { t: 10, r: 16, b: 36, l: 48 },
+                    xaxis: { title: 'Boosting round' },
+                    yaxis: { title: 'PR-AUC' },
+                    legend: { orientation: 'h', y: 1.16 },
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {ablationData.ablations && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                <div className="xl:col-span-5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Leave-One-Group-Out Impact (ΔPR-AUC when dropped)
+                  </h3>
+                  <PlotlyChart
+                    height={230}
+                    data={[
+                      {
+                        type: 'bar',
+                        orientation: 'h',
+                        y: ablationData.ablations.detect_ablations.leave_one_group_out
+                          .map((r) => r.dropped_group)
+                          .reverse(),
+                        x: ablationData.ablations.detect_ablations.leave_one_group_out
+                          .map((r) => r.delta_pr_auc)
+                          .reverse(),
+                        marker: {
+                          color: ablationData.ablations.detect_ablations.leave_one_group_out
+                            .map((r) => (r.delta_pr_auc < 0 ? '#DC2626' : '#0F766E'))
+                            .reverse(),
+                        },
+                      },
+                    ]}
+                    layout={{
+                      margin: { t: 8, r: 16, b: 36, l: 110 },
+                      xaxis: { title: 'ΔPR-AUC vs Full Model', zeroline: true, zerolinecolor: '#64748B' },
+                    }}
+                  />
+                </div>
+
+                <div className="xl:col-span-7">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                    Model Family Comparison (Identical Full Features, Val-Tuned Threshold)
+                  </h3>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border border-slate-200 rounded-lg overflow-hidden">
+                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2 px-3 font-medium">Model</th>
+                          <th className="py-2 px-2 font-medium text-right">PR-AUC</th>
+                          <th className="py-2 px-2 font-medium text-right">F1</th>
+                          <th className="py-2 px-2 font-medium text-right">Brier</th>
+                          <th className="py-2 px-2 font-medium text-right">ECE</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {ablationData.ablations.detect_ablations.model_architectures.map((m) => (
+                          <tr
+                            key={m.model}
+                            className={m.model.includes('Hybrid') || m.model.includes('Platt') ? 'bg-blue-50/40 font-semibold' : ''}
+                          >
+                            <td className="py-2 px-3">{m.model}</td>
+                            <td className="py-2 px-2 text-right font-mono tabular-nums">{m.pr_auc.toFixed(4)}</td>
+                            <td className="py-2 px-2 text-right font-mono tabular-nums">{m.f1.toFixed(4)}</td>
+                            <td className="py-2 px-2 text-right font-mono tabular-nums">{m.brier.toFixed(4)}</td>
+                            <td className="py-2 px-2 text-right font-mono tabular-nums">{m.ece.toFixed(4)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                <div className="xl:col-span-5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-red-700 mb-1">
+                    Drift Attribution τ_D Sensitivity Pareto Curve
+                  </h3>
+                  <PlotlyChart
+                    height={235}
+                    data={[
+                      {
+                        type: 'scatter',
+                        mode: 'lines+markers',
+                        name: 'Group Precision',
+                        x: ablationData.ablations.monitor_ablations.threshold_sensitivity_sweep.map((r) => r.tau_d),
+                        y: ablationData.ablations.monitor_ablations.threshold_sensitivity_sweep.map((r) => r.group_precision),
+                        line: { color: '#1E40AF', width: 2.5 },
+                      },
+                      {
+                        type: 'scatter',
+                        mode: 'lines+markers',
+                        name: 'Group Recall',
+                        x: ablationData.ablations.monitor_ablations.threshold_sensitivity_sweep.map((r) => r.tau_d),
+                        y: ablationData.ablations.monitor_ablations.threshold_sensitivity_sweep.map((r) => r.group_recall),
+                        line: { color: '#0F766E', width: 2.5 },
+                      },
+                      {
+                        type: 'scatter',
+                        mode: 'lines+markers',
+                        name: 'Scenario A FAR',
+                        x: ablationData.ablations.monitor_ablations.threshold_sensitivity_sweep.map((r) => r.tau_d),
+                        y: ablationData.ablations.monitor_ablations.threshold_sensitivity_sweep.map((r) => r.scenario_a_far),
+                        line: { color: '#DC2626', width: 2, dash: 'dash' },
+                      },
+                    ]}
+                    layout={{
+                      margin: { t: 10, r: 16, b: 36, l: 48 },
+                      xaxis: { title: 'Threshold τ_D' },
+                      yaxis: { title: 'Rate', range: [0, 1.05] },
+                      legend: { orientation: 'h', y: 1.15 },
+                    }}
+                  />
+                </div>
+
+                <div className="xl:col-span-7">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                    Graph-Aware Drift Attribution Component Ablations (G0–G8)
+                  </h3>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border border-slate-200 rounded-lg overflow-hidden">
+                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2 px-2 font-medium">ID</th>
+                          <th className="py-2 px-2 font-medium">Configuration</th>
+                          <th className="py-2 px-2 font-medium text-right">Groups</th>
+                          <th className="py-2 px-2 font-medium text-right">Grp P</th>
+                          <th className="py-2 px-2 font-medium text-right">Grp R</th>
+                          <th className="py-2 px-2 font-medium text-right">Ent F1</th>
+                          <th className="py-2 px-2 font-medium text-right">Scen. A FAR</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {ablationData.ablations.monitor_ablations.component_ablations.map((r) => (
+                          <tr key={r.id} className={r.id === 'G8' ? 'bg-red-50/40 font-semibold' : ''}>
+                            <td className="py-1.5 px-2 font-mono">{r.id}</td>
+                            <td className="py-1.5 px-2">{r.config}</td>
+                            <td className="py-1.5 px-2 text-right font-mono tabular-nums">{r.groups_flagged}</td>
+                            <td className="py-1.5 px-2 text-right font-mono tabular-nums">{r.group_precision.toFixed(3)}</td>
+                            <td className="py-1.5 px-2 text-right font-mono tabular-nums">{r.group_recall.toFixed(3)}</td>
+                            <td className="py-1.5 px-2 text-right font-mono tabular-nums">{r.entity_f1.toFixed(3)}</td>
+                            <td className="py-1.5 px-2 text-right font-mono tabular-nums">{r.scenario_a_far.toFixed(3)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

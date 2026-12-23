@@ -1,6 +1,6 @@
 # AegisGraph — Reproducible Experiment Results (Experiments 1–4)
 
-> Generated automatically on `2026-12-22T18:02:52.915552+00:00` from official **IBM AMLSim (`HI-Small`)** dataset (`Sep 1–10, 2022`, `seed=42`).
+> Generated automatically on `2026-12-23T11:26:43.996250+00:00` from official **IBM AMLSim (`HI-Small`)** dataset (`Sep 1–10, 2022`, `seed=42`).
 > Total transactions: **22,180** | Accounts: **11108** | Customers: **10250** | Positive rate: **11.515%**.
 
 ---
@@ -9,15 +9,16 @@
 
 - **Train**: Days `1-4` (8,683 txs)
 - **Validation**: Days `5-5` (2,749 txs)
-- **Test**: Days `6-60` (10,748 txs)
+- **Test**: Days `6-10` (10,748 txs)
 - **SHAP backend**: `shap.TreeExplainer`
 
 | Model | Threshold | Precision | Recall | F1 | PR-AUC | P@50 | P@100 | TP / FP / FN / TN |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | `rule_baseline` | 0.45 | 0.3979 | 0.1708 | 0.2390 | **0.2792** | 0.5600 | 0.5000 | 267 / 404 / 1296 / 8781 |
-| `xgb_tx_only` | 0.55 | 0.5590 | 0.9757 | 0.7108 | **0.7645** | 0.9600 | 0.9100 | 1525 / 1203 / 38 / 7982 |
-| `xgb_behavioral` | 0.50 | 0.7109 | 0.9878 | 0.8268 | **0.9185** | 0.9800 | 0.9900 | 1544 / 628 / 19 / 8557 |
-| `aegis_hybrid` | 0.50 | 0.7296 | 0.9859 | 0.8386 | **0.9091** | 0.9600 | 0.9800 | 1541 / 571 / 22 / 8614 |
+| `xgb_tx_only` | 0.72 | 0.6891 | 0.8989 | 0.7801 | **0.8160** | 0.8400 | 0.8500 | 1405 / 634 / 158 / 8551 |
+| `xgb_behavioral` | 0.84 | 0.8063 | 0.9322 | 0.8647 | **0.9083** | 0.9800 | 0.9900 | 1457 / 350 / 106 / 8835 |
+| `xgb_full_graph` | 0.90 | 0.8208 | 0.9200 | 0.8676 | **0.9270** | 1.0000 | 0.9900 | 1438 / 314 / 125 / 8871 |
+| `aegis_hybrid` | 0.30 | 0.8245 | 0.9290 | 0.8736 | **0.9224** | 0.9800 | 0.9700 | 1452 / 309 / 111 / 8876 |
 
 ---
 
@@ -51,16 +52,16 @@ Evaluated against **126 emerging ground-truth IBM AMLSim laundering patterns** i
 
 ## Experiment 4 — Delayed Feedback Evaluation (Naive vs Maturity-Aware)
 
-Oracle eventual test metrics: Precision = **0.7296**, Recall = **0.9859**.
+Oracle eventual test metrics: Precision = **0.8863**, Recall = **0.8375**.
 
 | Review Lag (days) | Matured % | Pending Txs | Naive Precision | Maturity-Aware Precision | Precision Distortion (ΔP) | Naive Recall | Maturity-Aware Recall |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 2 | 12.1% | 9445 | 0.0000 | **0.0000** | -0.7296 | 0.0000 | 0.0000 |
-| 4 | 37.4% | 6724 | 0.0634 | **0.3300** | -0.6662 | 0.9781 | 0.9781 |
-| 6 | 64.8% | 3779 | 0.2221 | **0.5282** | -0.5076 | 0.9895 | 0.9895 |
-| 8 | 92.6% | 793 | 0.3598 | **0.5710** | -0.3698 | 0.9870 | 0.9870 |
-| 10 | 95.7% | 462 | 0.5137 | **0.6552** | -0.2159 | 0.9855 | 0.9855 |
-| 13 | 100.0% | 0 | 0.7296 | **0.7296** | +0.0000 | 0.9859 | 0.9859 |
+| 2 | 12.1% | 9445 | 0.0000 | **0.0000** | -0.8863 | 0.0000 | 0.0000 |
+| 4 | 37.4% | 6724 | 0.0704 | **0.5591** | -0.8158 | 0.7591 | 0.7591 |
+| 6 | 64.8% | 3779 | 0.2789 | **0.7701** | -0.6073 | 0.8692 | 0.8692 |
+| 8 | 92.6% | 793 | 0.4502 | **0.7983** | -0.4360 | 0.8636 | 0.8636 |
+| 10 | 95.7% | 462 | 0.6303 | **0.8471** | -0.2559 | 0.8456 | 0.8456 |
+| 13 | 100.0% | 0 | 0.8863 | **0.8863** | +0.0000 | 0.8375 | 0.8375 |
 
 **Takeaway**: Treating pending/unmatured labels as negative severely understates model precision during short review lags (7-14 days), causing premature false-alarm model rollbacks. Maturity-aware cohort evaluation closely tracks true eventual performance.
 

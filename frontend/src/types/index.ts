@@ -363,3 +363,146 @@ export interface ExperimentResults {
   };
   experiment_4_delayed_feedback: EvaluationResponse['delayed_label_evaluation'];
 }
+
+export interface TrainingManifest {
+  model_version: string;
+  trained_at: string;
+  total_training_seconds: number;
+  dataset_source: string;
+  split: Record<string, string | number>;
+  best_config: {
+    params: Record<string, number>;
+    best_iteration: number;
+    train_seconds: number;
+    val_pr_auc: number;
+    val_best_f1: number;
+    val_best_threshold: number;
+    calibrated_val_threshold: number;
+    hybrid_alpha_ml: number;
+    hybrid_val_threshold: number;
+  };
+  learning_curves: Record<
+    string,
+    Array<{ round: number; train_aucpr: number; val_aucpr: number }>
+  >;
+  test_metrics: Record<
+    string,
+    {
+      threshold: number;
+      precision: number;
+      recall: number;
+      f1: number;
+      pr_auc: number;
+      roc_auc: number;
+      precision_at_50: number;
+      precision_at_100: number;
+      brier: number;
+      ece: number;
+      confusion_matrix: { tn: number; fp: number; fn: number; tp: number };
+    }
+  >;
+  per_typology_recall: Array<Record<string, string | number>>;
+  feature_importances: Array<{
+    feature: string;
+    label: string;
+    gain: number;
+    mean_abs_shap: number;
+  }>;
+}
+
+export interface AblationBundle {
+  generated_at: string;
+  total_runtime_seconds: number;
+  dataset_source: string;
+  seeds: number[];
+  detect_ablations: {
+    progressive_feature_groups: Array<{
+      step: string;
+      name: string;
+      feature_count: number;
+      pr_auc_mean: number;
+      pr_auc_std: number;
+      roc_auc_mean: number;
+      precision_mean: number;
+      recall_mean: number;
+      f1_mean: number;
+      f1_std: number;
+      precision_at_100_mean: number;
+      fp_mean: number;
+    }>;
+    leave_one_group_out: Array<{
+      dropped_group: string;
+      remaining_feature_count: number;
+      pr_auc_mean: number;
+      delta_pr_auc: number;
+      f1_mean: number;
+      delta_f1: number;
+      fp_mean: number;
+      delta_fp: number;
+    }>;
+    model_architectures: Array<{
+      model: string;
+      threshold: number;
+      pr_auc: number;
+      roc_auc: number;
+      precision: number;
+      recall: number;
+      f1: number;
+      precision_at_100: number;
+      brier: number;
+      ece: number;
+      confusion_matrix: { tn: number; fp: number; fn: number; tp: number };
+    }>;
+    per_typology_recall: Array<{
+      typology: string;
+      count: number;
+      rule_recall: number;
+      xgb_tx_base_recall: number;
+      xgb_full_graph_recall: number;
+    }>;
+  };
+  monitor_ablations: {
+    ground_truth_groups_count: number;
+    ground_truth_accounts_count: number;
+    component_ablations: Array<{
+      id: string;
+      config: string;
+      groups_flagged: number;
+      group_precision: number;
+      group_recall: number;
+      group_f1: number;
+      entity_precision: number;
+      entity_recall: number;
+      entity_f1: number;
+      evidence_precision: number;
+      scenario_a_false_escalations: number;
+      scenario_a_far: number;
+    }>;
+    feature_drop_ablations: Array<{
+      dropped_feature: string;
+      groups_flagged: number;
+      group_precision: number;
+      group_recall: number;
+      group_f1: number;
+      entity_f1: number;
+      evidence_precision: number;
+      scenario_a_far: number;
+    }>;
+    threshold_sensitivity_sweep: Array<{
+      tau_d: number;
+      groups_flagged: number;
+      group_precision: number;
+      group_recall: number;
+      group_f1: number;
+      entity_recall: number;
+      evidence_precision: number;
+      scenario_a_false_escalations: number;
+      scenario_a_far: number;
+    }>;
+  };
+}
+
+export interface AblationsApiResponse {
+  training_manifest: TrainingManifest | null;
+  ablations: AblationBundle | null;
+}
