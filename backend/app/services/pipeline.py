@@ -27,8 +27,8 @@ from app.models import (
     EntityLink,
     Transaction,
 )
-from app.services.detect import DetectionPipelineOutput, train_and_score_detection
-from app.services.features import BEHAVIORAL_FEATURES, compute_causal_transaction_features
+from app.services.detect import DetectionPipelineOutput, load_or_train_detection
+from app.services.features import FULL_FEATURES, compute_causal_transaction_features
 from app.services.feedback import compute_delayed_label_evaluation, seed_initial_cases_and_approvals
 from app.services.monitor import MonitorWindowResult, run_drift_monitoring
 
@@ -73,12 +73,12 @@ def build_runtime_state(
     feat_df["label_delay_days"] = [delay_map[i][0] for i in feat_df["id"]]
     feat_df["label_available_at"] = [delay_map[i][1] for i in feat_df["id"]]
 
-    # Stage 3: DETECT (Rules + chronological XGBoost + TreeSHAP)
-    detection = train_and_score_detection(feat_df)
+    # Stage 3: DETECT (Load persisted trained models + Platt calibrator when available, else train fresh)
+    detection = load_or_train_detection(feat_df, use_persisted=using_ibm)
 
     # Persist AlertScores if empty
     if persist and db.query(AlertScore).count() == 0:
-        snap_cols = BEHAVIORAL_FEATURES + ["chain_delta_minutes"]
+        snap_cols = FULL_FEATURES + ["chain_delta_minutes"]
         alert_mappings = []
         scored = detection.scored_df
         for row in scored.to_dict(orient="records"):
@@ -94,7 +94,7 @@ def build_runtime_state(
                     "risk_score": float(row["risk_score"]),
                     "shap_contributions": detection.shap_by_tx.get(tid, []),
                     "feature_snapshot": snap,
-                    "model_version": "xgb_behavioral_v1",
+                    "model_version": detection.model_version,
                 }
             )
         db.bulk_insert_mappings(AlertScore, alert_mappings)

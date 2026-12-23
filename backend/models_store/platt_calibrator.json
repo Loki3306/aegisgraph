@@ -1,0 +1,6 @@
+{
+  "method": "platt_scaling_logit",
+  "coef": 1.1484777927398682,
+  "intercept": -2.9966089725494385,
+  "eps": 1e-06
+}
