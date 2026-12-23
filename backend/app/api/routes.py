@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from app.config import NETWORK_CHANGE_THRESHOLD, SIM_START_DATE, TX_RISK_THRESHOLD, WINDOWS
+from app.config import MODELS_STORE_DIR, NETWORK_CHANGE_THRESHOLD, SIM_START_DATE, TX_RISK_THRESHOLD, WINDOWS
 from app.database import get_db
 from app.models import (
     Account,
@@ -90,6 +91,8 @@ def health(request: Request) -> dict[str, Any]:
         "service": "AegisGraph API",
         "transactions_loaded": int(len(state.scored_df)),
         "shap_backend": state.detection.shap_backend,
+        "trained_model_loaded": bool(state.detection.trained_model_loaded),
+        "model_version": state.detection.model_version,
     }
 
 
@@ -478,3 +481,23 @@ def update_model_approval(
 def get_experiments_results(request: Request) -> dict[str, Any]:
     state = _get_state(request)
     return state.experiment_results
+
+
+@router.get("/experiments/ablations")
+def get_ablations_results(request: Request) -> dict[str, Any]:
+    state = _get_state(request)
+    manifest = state.detection.training_manifest
+    manifest_path = MODELS_STORE_DIR / "training_manifest.json"
+    if manifest is None and manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    ablation_path = MODELS_STORE_DIR / "ablation_results.json"
+    ablations = (
+        json.loads(ablation_path.read_text(encoding="utf-8"))
+        if ablation_path.exists()
+        else None
+    )
+    return {
+        "training_manifest": manifest,
+        "ablations": ablations,
+    }
